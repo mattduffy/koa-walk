@@ -8,6 +8,138 @@
 
 import { sql } from '../daos/impl/postgres/postgres-client.js'
 
+const findTrailQueryV2 = ({
+  longitude,
+  latitude,
+  type,
+  radiusMeters,
+  page,
+  PAGE_LIMIT,
+}) => sql`WITH search_point AS (
+    SELECT ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857) AS geom
+    ),
+    nearby_lines AS (
+        SELECT osm_id, way
+        FROM planet_osm_line, search_point
+        WHERE ST_DWithin(way, search_point.geom, ${radiusMeters})
+        UNION ALL
+        SELECT osm_id, way
+        FROM planet_osm_roads, search_point
+        WHERE ST_DWithin(way, search_point.geom, ${radiusMeters})
+    ),
+    matched_relations AS (
+        SELECT
+            r.id AS id,
+            'relation'::text AS source_type,
+            -- Lower number = higher priority; prioritize 'way' (1) over 'relation' (2)
+            2 AS source_priority,
+            r.tags->>'name' AS name,
+            r.tags AS tags,
+            MIN(ST_Distance(nl.way, sp.geom)) AS distance_meters
+        FROM planet_osm_rels r
+        CROSS JOIN search_point sp
+        JOIN LATERAL unnest(planet_osm_member_ids(r.members, 'W')) AS way_id ON true
+        JOIN nearby_lines nl ON nl.osm_id = way_id
+        WHERE 
+            r.tags->>'route' = ${type}
+            OR COALESCE(r.tags->>'route', '') ~ 'hiking|walking|foot'
+        GROUP BY r.id, r.tags
+    ),
+    relation_member_ways AS (
+        -- All member way IDs belonging to any matched relation
+        SELECT DISTINCT (elem->>'ref')::bigint AS way_id
+        FROM matched_relations mr
+        JOIN planet_osm_rels r ON r.id = mr.id
+        CROSS JOIN LATERAL jsonb_array_elements(r.members) AS elem
+        WHERE elem->>'type' = 'W'
+    ),
+    matched_ways AS (
+        SELECT
+            w.id AS id,
+            'way'::text AS source_type,
+            1 AS source_priority,
+            w.tags->>'name' AS name,
+            w.tags AS tags,
+            MIN(ST_Distance(nl.way, sp.geom)) AS distance_meters
+        FROM planet_osm_ways w
+        CROSS JOIN search_point sp
+        JOIN nearby_lines nl ON nl.osm_id = w.id
+        WHERE (
+            w.tags->>'route' = ${type}
+            OR COALESCE(w.tags->>'route', '') ~ 'hiking|walking|foot'
+            OR COALESCE(w.tags->>'highway', '') IN ('path', 'footway', 'steps', 'bridleway')
+            OR (
+                COALESCE(w.tags->>'highway', '') = 'track'
+                AND COALESCE(w.tags->>'foot', '') NOT IN ('no', 'private')
+            )
+        )
+        -- Exclude ways that are already part of a matched hiking/walking/foot relation
+        AND NOT EXISTS (
+            SELECT 1
+            FROM relation_member_ways rmw
+            WHERE rmw.way_id = w.id
+        )
+        GROUP BY w.id, w.tags
+    ),
+    all_matches AS (
+        SELECT * FROM matched_relations
+        UNION ALL
+        SELECT * FROM matched_ways
+    ),
+    paginated AS (
+        SELECT
+            id,
+            name,
+            tags,
+            source_type,
+            source_priority,
+            distance_meters,
+            COUNT(*) OVER() AS total_count
+        FROM all_matches
+        ORDER BY source_priority ASC, distance_meters ASC, source_type ASC, id ASC
+        LIMIT ${PAGE_LIMIT}
+        OFFSET ((${page} - 1) * ${PAGE_LIMIT})
+    )
+    SELECT
+        p.id,
+        p.name AS route_name,
+        p.tags,
+        p.source_type,
+        ROUND(p.distance_meters::numeric, 2) AS distance_meters,
+        p.total_count,
+        CASE
+            WHEN p.source_type = 'relation' THEN (
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'lon', n.lon::double precision / 10000000.0,
+                        'lat', n.lat::double precision / 10000000.0
+                    )
+                    ORDER BY m.ord, n_idx.node_idx
+                )
+                FROM planet_osm_rels r2
+                CROSS JOIN LATERAL jsonb_array_elements(r2.members) WITH ORDINALITY AS m(elem, ord)
+                JOIN planet_osm_ways w ON w.id = (elem->>'ref')::bigint
+                CROSS JOIN LATERAL unnest(w.nodes) WITH ORDINALITY AS n_idx(node_id, node_idx)
+                JOIN planet_osm_nodes n ON n.id = node_id
+                WHERE r2.id = p.id AND elem->>'type' = 'W'
+            )
+            WHEN p.source_type = 'way' THEN (
+                SELECT jsonb_agg(
+                    jsonb_build_object(
+                        'lon', n.lon::double precision / 10000000.0,
+                        'lat', n.lat::double precision / 10000000.0
+                    )
+                    ORDER BY n_idx.node_idx
+                )
+                FROM planet_osm_ways w
+                CROSS JOIN LATERAL unnest(w.nodes) WITH ORDINALITY AS n_idx(node_id, node_idx)
+                JOIN planet_osm_nodes n ON n.id = node_id
+                WHERE w.id = p.id
+            )
+        END AS sequenced_coordinates
+    FROM paginated p
+    ORDER BY p.distance_meters ASC, p.source_priority ASC, p.source_type ASC, p.id ASC;`
+
 /**
  * Build the parameterized query to find trails near a point.  Returns a postgres.js
  * PendingQuery (not a string), so every ${} value is sent as a bound parameter.
@@ -15,7 +147,7 @@ import { sql } from '../daos/impl/postgres/postgres-client.js'
  * @param {Object} o - Query parameters.
  * @return {PendingQuery} Lazy postgres.js query object.
  */
-const findTrailsQuery = ({
+const findTrailsQueryV1 = ({
   longitude,
   latitude,
   type,
@@ -106,5 +238,6 @@ const findTrailsQuery = ({
             p.distance_meters ASC;`
 
 export {
-  findTrailsQuery,
+  findTrailsQueryV1,
+  findTrailQueryV2,
 }
