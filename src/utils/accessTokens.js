@@ -72,9 +72,9 @@ async function createAccessToken(s) {
     throw new Error(msg)
   }
   try {
-    log('checking redis for access jwt with scope', scope)
+    // log('checking redis for access jwt with scope', scope)
     token = await redis.get(`wlk:accessTokens:${scope}`)
-    log('redis returned:', token)
+    // log('redis returned:', token)
     if (token !== null) {
       return token
     }
@@ -102,18 +102,18 @@ async function createAccessToken(s) {
         .setIssuedAt(now)
         .setExpirationTime(now + (365 * 86400))
         .sign(key)
-      log('New JWT created', jwt)
+      log('New server_api JWT created', jwt)
     } catch (e) {
-      const msg = 'Failed to create and sign jwt.'
+      const msg = 'Failed to create and sign server_api jwt.'
       error(msg)
       throw new Error(msg, { cause: e })
     }
     try {
       // make http api request to apple to get access token from jwt
       token = await requestTokenFromApple(jwt)
-      log('Token received from Apple', token)
+      log('server_api token received from Apple', token)
     } catch (e) {
-      const msg = 'Token request to Apple failed.'
+      const msg = 'server_api token request to Apple failed.'
       error(msg)
       throw new Error(msg, { cause: e })
     }
@@ -121,7 +121,7 @@ async function createAccessToken(s) {
       log('saving new server_api access token to redis with ttl 1700.')
       await redis.set(`wlk:accessTokens:${scope}`, token, { EX: 1700 })
     } catch (e) {
-      const msg = 'Failed to save new access token to redis.'
+      const msg = 'Failed to save new server_api access token to redis.'
       error(msg)
       throw new Error(msg, { cause: e })
     }
@@ -135,36 +135,57 @@ async function createAccessToken(s) {
       error(e)
       throw new Error(e)
     }
-  } else if (scope === '__MapKit_JS__') {
+  // } else if (scope === '__MapKit_JS__') {
+  } else if (scope === 'mapkit_js') {
+    let jwt
     log('Creating a mapkit_js scoped access token.')
     log('Not really ready to use this yet.')
     log('What is the correct redis ttl to save token with?')
     log(`For now, access token scope: ${scope} is a noop.`)
-    // try {
-    //   p8 = readFileSync(path.resolve(appRoot, 'keys', 'mapkit', tokensEnv.APPLE_PKCS8_KEY))
-    //   key = await importPKCS8(p8, 'ES256')
-    //   const jwt = await new SignJWT({ scope, origin: tokensEnv.MAPKIT_ORIGIN })
-    //     .setProtectedHeader(
-    //       { alg: tokensEnv.MAPKIT_ALGORITHM, kid: tokensEnv.MAPKIT_KEY_ID, typ: 'JWT' },
-    //     )
-    //     .setIssuer(tokensEnv.APPLE_TEAM_ID)
-    //     .setIssuedAt(now)
-    //     .setExpirationTime(now + (365 * 86400))
-    //     .sign(key)
-    //   // make http api request to apple to get access token from jwt
-    //   token = await requestTokenFromApple(jwt)
-    //   log('saving new mapkit_js access token to redis with ttl 1700.')
-    //   await redis.set(`wlk:accessTokens:${scope}`, token, { EX: 1700 })
-    //   const file = path.resolve(appRoot, 'keys', 'mapkit', tokensEnv.MAPKIT_API_JWT)
-    //   log('saving new server_api access token to file:', file)
-    //   log(token)
-    //   writeFileSync(file, token, { encoding: 'utf-8' })
-    //   return token
-    // } catch (e) {
-    //   error('Failed to create new mapkit access token.')
-    //   error(e)
-    //   throw new Error(e)
-    // }
+    try {
+      const keypath = path.resolve(appRoot, 'keys', 'mapkit', tokensEnv.APPLE_PKCS8_KEY)
+      p8 = readFileSync(keypath, 'utf-8')
+      key = await importPKCS8(p8, 'ES256')
+      jwt = await new SignJWT({ scope, origin: tokensEnv.MAPKIT_ORIGIN })
+        .setProtectedHeader(
+          {
+            alg: tokensEnv.MAPKIT_ALGORITHM,
+            kid: tokensEnv.MAPKIT_KEY_ID,
+            typ: 'JWT',
+          },
+        )
+        .setIssuer(tokensEnv.APPLE_TEAM_ID)
+        .setIssuedAt(now)
+        .setExpirationTime(now + (365 * 86400))
+        .sign(key)
+      log('New mapkit_js JWT created', jwt)
+    } catch (e) {
+      const msg = 'Failed to create and sign mapkit_js jwt.'
+      error(msg)
+      throw new Error(msg, { cause: e })
+    }
+    try {
+      token = await requestTokenFromApple(jwt)
+      log('mapkit_js api token received from Apple', token)
+    } catch (e) {
+      const msg = 'mapkit_js token request to Apple failed.'
+      error(msg)
+      throw new Error(msg, { cause: e })
+    }
+    try {
+      log('saving new mapkit_js access token to redis with ttl 1700.')
+      await redis.set(`wlk:accessTokens:${scope}`, token, { EX: 1700 })
+      const file = path.resolve(appRoot, 'keys', 'mapkit', tokensEnv.MAPKIT_API_JWT)
+      log('saving new server_api access token to file:', file)
+      log(token)
+      writeFileSync(file, token, { encoding: 'utf-8' })
+      return token
+    } catch (e) {
+      const msg = 'Failed to save new mapkit_js access token to redis.'
+      error(msg)
+      error(e)
+      throw new Error(msg, { cause: e })
+    }
   }
   log('access token scope: noop')
   return false
