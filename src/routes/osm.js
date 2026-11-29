@@ -13,7 +13,7 @@ import { pointDistance } from '@mattduffy/calories'
 import { ramerDouglasPeucker } from '@mattduffy/calories/rdp.js'
 import { createAccessToken } from '../utils/accessTokens.js'
 import { _log, _error } from '../utils/logging.js'
-import { findTrailsQuery } from '../utils/osmSqlQueries.js'
+import { findTrailsQueryV1 } from '../utils/osmSqlQueries.js'
 import {
   addIpToSession,
   doTokensMatch,
@@ -282,7 +282,7 @@ router.get(
       } else {
         page = (Math.abs(p) === 0) ? 1 : Math.abs(p)
       }
-      const limit = 10
+      // const limit = 10
       log('trail type', type)
       log('longitude', longitude)
       log('latitude', latitude)
@@ -301,8 +301,9 @@ router.get(
             cached: false,
             pagination: {
               totalTrails: 0,
-              offset: 0,
               limit: 0,
+              offset: 0,
+              currentPage: 0,
               totalPages: 0,
             },
           },
@@ -310,7 +311,6 @@ router.get(
         },
       }
       try {
-        /* eslint-disable prefer-template */
         const queryParams = {
           longitude,
           latitude,
@@ -319,24 +319,15 @@ router.get(
           page,
           PAGE_LIMIT,
         }
-        const trails = await findTrailsQuery(queryParams)
-        /* eslint-enable prefer-template */
-        log(`found ${trails.length} hiking trails.`)
-        // body.geojson = trails.map(convertOsmToGeojson)
-        // body.osm.trails = trails
+        const trails = await findTrailsQueryV1(queryParams)
+        // log(`found ${trails.length} hiking trails.`)
         body.osm.trails = await Promise.all(trails.map(convertOsmToGeojson))
-        if (trails.length < 1) {
-          body.osm.meta.pagination.totalTrails = 0
-          body.osm.meta.pagination.limit = limit
-          body.osm.meta.pagination.offset = 0
-          body.osm.meta.pagination.currentPage = 1
-          body.osm.meta.pagination.totalPages = 0
-        } else {
+        if (trails.length > 0) {
           body.osm.meta.pagination.totalTrails = trails[0].total_count
-          body.osm.meta.pagination.limit = limit
+          body.osm.meta.pagination.limit = PAGE_LIMIT
           body.osm.meta.pagination.offset = ((page - 1) * 10)
           body.osm.meta.pagination.currentPage = page
-          body.osm.meta.pagination.totalPages = Math.ceil(trails[0].total_count / limit)
+          body.osm.meta.pagination.totalPages = Math.ceil(trails[0].total_count / PAGE_LIMIT)
           body.osm.meta.request_duration_milliseconds = Date.now() - ctx.startTime
         }
       } catch (e) {
