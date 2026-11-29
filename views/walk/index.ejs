@@ -250,6 +250,9 @@
           <button id="searchSubmitId" name="searchSubmit" tabindex="0" enabled>
             Discover 
           </button>
+          <span id="search-spinner" style="display: none;">
+            <img src="<%= origin %>/i/loader.gif" style="width: 1.0em; display: inline-block; margin: 0px 5px;">  
+          </span>
           <button id="searchClearId" name="searchClear" tabindex="0" style="" disabled>
             Clear
           </button>
@@ -1198,6 +1201,7 @@
       e.stopPropagation()
       const form = document.forms.namedItem('search')
       form.children.namedItem('searchSubmitId').disabled = false 
+      document.querySelector('span#search-spinner').style.display = 'none'
       form.children.namedItem('searchClearId').disabled = true
       document.querySelector('span#numberFound').textContent = '0'
       document.querySelector('ul#found-trails').replaceChildren('')
@@ -1211,6 +1215,7 @@
       log('findTrails - discover new trails')
       const form = document.forms.namedItem('search')
       form.children.namedItem('searchSubmitId').disabled = true
+      document.querySelector('span#search-spinner').style.display = 'inline-block'
       form.children.namedItem('searchClearId').disabled = false
       function convertRadiusToMeters(r) {
         let meters = 0
@@ -1258,6 +1263,7 @@
         if (e?.newCsrfToken) {
           updateCsrfToken(e.newCsrfToken)
         }
+        document.querySelector('span#search-spinner').style.display = 'none'
         if (e?.TASK === 'FIND_TRAILS' && e?.status === 'ok') {
           // render list of foiund trails
           const ul = document.querySelector('ul#found-trails')
@@ -1335,7 +1341,8 @@
           li.style.display = 'inline-block'
           li.style.padding = '0em 1.5em'
           li.style.borderRadius = '.5em'
-          li.style.backgroundColor = (i === currentPage, 10) ? 'aliceblue' : 'ghostwhite'
+          // li.style.backgroundColor = (i === currentPage, 10) ? 'aliceblue' : 'ghostwhite'
+          li.style.backgroundColor = (i === currentPage) ? 'aliceblue' : 'ghostwhite'
           li.style.border = (i === currentPage) ? '1px solid black' : '1px solid ghostwhite'
           li.style.cursor = 'pointer'
           li.addEventListener('click', changePage)
@@ -1349,15 +1356,19 @@
       async function changePage(e) {
         e.preventDefault()
         e.stopPropagation()
-        console.log(e.target)
+        log('e.target', e.target)
         let page
+        let span
         const elem = e.target
         if (elem.nodeName === 'SPAN') {
           page = elem.dataset.page
+          span = elem
         }
         if (elem.nodeName === 'LI') {
-          page = elem.children[0].dataset.page
+          span = elem.children[0]
+          page = span.dataset.page
         }
+        log('span', span) 
         if (window.walking.state.trailSearchResults.pages[page]) {
           log(`changing page to an existing list of trails: ${page}`)
           const ul = document.querySelector('ul#found-trails')
@@ -1370,6 +1381,10 @@
           updateTrailsStateCache(pagination, trails)
           makePageLinks(window.walking.state.trailSearchResults.pagination)
         } else {
+          const spinner = document.createElement('img')
+          spinner.src = `${origin}/i/loader.gif`
+          spinner.classList.add('small-spinner')
+          span.replaceChildren(spinner)
           const credentials = {
             TASK: 'FIND_TRAILS',
             url: `${origin}`,
@@ -1387,6 +1402,8 @@
           } catch (err) {
             warn(`getTrails() page ${page} request failed`)
             error(err)
+            span.replaceChildren('')
+            span.textContent = span.dataset.page
           }
         }
       }

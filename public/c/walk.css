@@ -25,6 +25,12 @@ h1,h2,h3,h4,h5 {
   margin: 0px;
 }
 
+.small-spinner {
+  display: inline-block;
+  width: 0.9em;
+  margin: 0px;
+  padding: 0px;
+}
 
 .mk-map-view {
   max-height: calc(100vh - 53px);
