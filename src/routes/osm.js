@@ -13,6 +13,7 @@ import { pointDistance } from '@mattduffy/calories'
 import { ramerDouglasPeucker } from '@mattduffy/calories/rdp.js'
 import { createAccessToken } from '../utils/accessTokens.js'
 import { _log, _error } from '../utils/logging.js'
+// import * as mongoClient from '../daos/impl/mongodb/mongo-client.js'
 import { findTrailsQueryV1 } from '../utils/osmSqlQueries.js'
 import {
   addIpToSession,
@@ -119,12 +120,12 @@ function calculateDistance(track) {
   return distance
 }
 
-async function mapkitReverseGeocode(coord) {
+async function mapkitReverseGeocode(coord, token) {
   const log = osmLog.extend('mapkitReverseGeocode')
   const err = osmError.extend('mapkitReverseGeocode')
   let formattedAddress = null
   try {
-    const token = await createAccessToken('server_api')
+    // const token = await createAccessToken('server_api')
     const { latitude, longitude } = coord
     const url = 'https://maps-api.apple.com/v1/reverseGeocode'
       + `?loc=${latitude}%2C${longitude}&lang=en-US`
@@ -142,8 +143,8 @@ async function mapkitReverseGeocode(coord) {
   return formattedAddress
 }
 
-const EPSILON = 2.9
-async function convertOsmToGeojson(t) {
+const EPSILON = 2.0
+async function convertOsmToGeojson(t, token) {
   const log = osmLog.extend('convertOsmToGeojson')
   const err = osmError.extend('convertOsmToGeojson')
   const tmp = {
@@ -189,7 +190,7 @@ async function convertOsmToGeojson(t) {
       longitude: t.sequenced_coordinates[0].lon,
     }
     log('calling mapkitReverseGeocode(coordinate)', location)
-    const reverseLocation = await mapkitReverseGeocode(location)
+    const reverseLocation = await mapkitReverseGeocode(location, token)
     log('reverseLocation', reverseLocation)
     tmp.geojson.features[0].properties.location = reverseLocation
   } catch (e) {
@@ -310,18 +311,30 @@ router.get(
           trails: [],
         },
       }
+      const queryParams = {
+        longitude,
+        latitude,
+        type,
+        radiusMeters,
+        page,
+        PAGE_LIMIT,
+      }
+      let cached
       try {
-        const queryParams = {
-          longitude,
-          latitude,
-          type,
-          radiusMeters,
-          page,
-          PAGE_LIMIT,
-        }
+        const db = ctx.state.mongodb.client.db()
+        const collection = db.collection('discovered')
+        cached = await collection.find()
+        log(cached)
+      } catch (e) {
+        err('failed to retrieve trails from mongodb discovered collection')
+        err(e)
+      }
+      try {
         const trails = await findTrailsQueryV1(queryParams)
         // log(`found ${trails.length} hiking trails.`)
-        body.osm.trails = await Promise.all(trails.map(convertOsmToGeojson))
+        const token = await createAccessToken('server_api')
+        // body.osm.trails = await Promise.all(trails.map(convertOsmToGeojson))
+        body.osm.trails = await Promise.all(trails.map((t) => convertOsmToGeojson(t, token)))
         if (trails.length > 0) {
           body.osm.meta.pagination.totalTrails = trails[0].total_count
           body.osm.meta.pagination.limit = PAGE_LIMIT
