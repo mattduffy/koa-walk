@@ -53,7 +53,11 @@ const geojsonTemplate = {
         meta: {},
         dateCopiedFromOsm: null,
         name: null,
-        location: null,
+        geocode: null,
+        location: {
+          type: 'Point',
+          coordinates: [],
+        },
         startPosition: {
           longitude: null,
           latitude: null,
@@ -160,7 +164,9 @@ async function convertOsmToGeojson(t, token) {
   tmp.geojson.features[0].properties.meta.source = 'OpenStreetMaps'
   tmp.geojson.features[0].properties.dateCopiedFromOsm = Date.now()
   tmp.geojson.features[0].properties.name = t.route_name ?? 'Unnamed trail'
-  tmp.geojson.features[0].properties.location = undefined
+  const { lon, lat } = t.sequenced_coordinates[0]
+  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lon, 10))
+  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lat, 10))
   tmp.geojson.features[0].properties.highestElevation = undefined
   tmp.geojson.features[0].properties.lowestElevation = undefined
   tmp.geojson.features[0].properties.changeInElevation = undefined
@@ -190,9 +196,9 @@ async function convertOsmToGeojson(t, token) {
       longitude: t.sequenced_coordinates[0].lon,
     }
     log('calling mapkitReverseGeocode(coordinate)', location)
-    const reverseLocation = await mapkitReverseGeocode(location, token)
-    log('reverseLocation', reverseLocation)
-    tmp.geojson.features[0].properties.location = reverseLocation
+    const geocode = await mapkitReverseGeocode(location, token)
+    log('geocode', geocode)
+    tmp.geojson.features[0].properties.geocode = geocode
   } catch (e) {
     const msg = 'failed to reverse geoocode location from mapkit server_api'
     err(msg)
@@ -322,9 +328,24 @@ router.get(
       let cached
       try {
         const db = ctx.state.mongodb.client.db()
-        const collection = db.collection('discovered')
-        cached = await collection.find()
-        log(cached)
+        const discovered = db.collection('discovered')
+        const query = {
+          'features.0.properties.location': {
+            $nearSphere: {
+              $geometry: {
+                type: 'Point',
+                coordinates: [
+                  Number.parseFloat(queryParams.longitude, 10),
+                  Number.parseFloat(queryParams.latitude, 10),
+                ],
+              },
+              $maxDistance: queryParams.radiusMeters,
+            },
+          },
+        }
+        log('$nearSphere query', query)
+        cached = await discovered.find(query).toArray()
+        log('mongodb discovered', cached)
       } catch (e) {
         err('failed to retrieve trails from mongodb discovered collection')
         err(e)
