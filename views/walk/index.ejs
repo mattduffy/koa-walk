@@ -1436,7 +1436,7 @@
       document.querySelector('h4#trailNameH4')
         .textContent = trail.geojson.features[0].properties.name
       document.querySelector('h5#trailLocationH5')
-        .textContent = trail.geojson.features[0].properties.location ?? "Over there..."
+        .textContent = trail.geojson.features[0].properties.geocode ?? "Over there..."
       document.querySelector('span#trailLookupSource').textContent = e.target.dataset.source
       const spanTrailDistance = document.querySelector('span#trailDistance')
       spanTrailDistance.dataset.distance = trail.geojson.features[0].properties.distance ?? 1000000
