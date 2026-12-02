@@ -137,8 +137,8 @@ async function mapkitReverseGeocode(coord, token) {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
     // log('fetch res', res)
     const json = await res.json()
-    log('mapkit reverse geocode response', json)
-    formattedAddress = json.results?.[0]?.formattedAddressLines ?? null
+    // log('mapkit reverse geocode response', json)
+    formattedAddress = json.results?.[0]?.formattedAddressLines.join(', ') ?? null
     return formattedAddress
   } catch (e) {
     err('mapkit server_api reverse geocode lookup failed for location', coord)
@@ -147,7 +147,7 @@ async function mapkitReverseGeocode(coord, token) {
   return formattedAddress
 }
 
-const EPSILON = 2.0
+const EPSILON = 3.0
 async function convertOsmToGeojson(t, token) {
   const log = osmLog.extend('convertOsmToGeojson')
   const err = osmError.extend('convertOsmToGeojson')
@@ -197,7 +197,7 @@ async function convertOsmToGeojson(t, token) {
     }
     log('calling mapkitReverseGeocode(coordinate)', location)
     const geocode = await mapkitReverseGeocode(location, token)
-    log('geocode', geocode)
+    log(`geocode: ${geocode}`)
     tmp.geojson.features[0].properties.geocode = geocode
   } catch (e) {
     const msg = 'failed to reverse geoocode location from mapkit server_api'
@@ -326,10 +326,54 @@ router.get(
         PAGE_LIMIT,
       }
       let cached
+      const discovered = ctx.state.mongodb.client.db().collection('discovered')
       try {
-        const db = ctx.state.mongodb.client.db()
-        const discovered = db.collection('discovered')
-        const query = {
+        // @TODO: When osm trails from previous queries for a location within a given
+        // search radius are cached in the local app database, they are queried first
+        // and their osm relation_id or way_id values are excluded from further osm sql
+        // queries.  Results from the app database cache are to be interleaved with the
+        // osm sql query results, while somehow maintaining the pagination steps.
+        // Approach A:
+        // Use an aggregation query to find any osm trails previously discovered
+        // and cached in app database. Benefit to this aggregation query is the
+        // calculated distance value from the user's current location, so the
+        // results can be interleaved with osm sql query results.
+        const geoNear = [
+          {
+            $geoNear: {
+              near: {
+                type: 'Point',
+                coordinates: [
+                  Number.parseFloat(queryParams.longitude, 10),
+                  Number.parseFloat(queryParams.latitude, 10),
+                ],
+              },
+              distanceField: 'distance_meters',
+              maxDistance: radiusMeters,
+              // query: {},
+              spherical: true,
+            },
+          },
+          { $skip: (page - 1) * PAGE_LIMIT },
+          { $limit: PAGE_LIMIT },
+        ]
+        console.dir(geoNear, { depth: null })
+        const cursor = await discovered.aggregate(geoNear)
+        cached = await cursor.toArray()
+        log('$geoNear results')
+        cached.forEach((t) => log(t.features[0].properties.name, t.distance_meters))
+      } catch (e) {
+        err('$geoNear query failed to retrieve trails from mongodb discovered collection')
+        err(e)
+      }
+      try {
+        // Approach B:
+        // Use a regular geospatial indexed query to find any osm trails previously
+        // discovered and cached in the app database.  This query doesn't provide the
+        // calculated distance from user's current location, which is inconvenient. Results
+        // are sorted relative to each (nearest to farthest) from user's location, but how
+        // to interleave with osm sql query results?
+        const nearSphere = {
           'features.0.properties.location': {
             $nearSphere: {
               $geometry: {
@@ -343,20 +387,38 @@ router.get(
             },
           },
         }
-        log('$nearSphere query', query)
-        cached = await discovered.find(query).toArray()
-        log('mongodb discovered', cached)
+        log('$nearSphere query')
+        console.dir(nearSphere, { depth: null })
+        cached = await discovered.find(nearSphere)
+          // .sort() // automatically sorted nearest / farthest from location
+          .skip((page - 1) * PAGE_LIMIT)
+          .limit(PAGE_LIMIT)
+          .toArray()
+        log('$nearSphere results')
+        cached.forEach((t) => log(t.features[0].properties.name))
       } catch (e) {
-        err('failed to retrieve trails from mongodb discovered collection')
+        err('$nearSphere query failed to retrieve trails from mongodb discovered collection')
         err(e)
       }
       try {
-        const trails = await findTrailsQueryV1(queryParams)
-        // log(`found ${trails.length} hiking trails.`)
+        // Exclude trails returned from mongodb app database.  Pass osm relation_id's in
+        // an array, or some other uniquely identifiable values, to findTrailsQueryV1() function.
+        // Dummy array for the moment.
+        const excludeArray = []
+        const trails = await findTrailsQueryV1(queryParams, excludeArray)
+        // @TODO: If osm sql query returns a list of trails, save them to the local app
+        // database (after the osm to geojson conversion has run) so they are more quickly
+        // accessible for later queries in the same general location radius.
+        //
+        // log('found hiking trails', trails)
         const token = await createAccessToken('server_api')
-        // body.osm.trails = await Promise.all(trails.map(convertOsmToGeojson))
-        body.osm.trails = await Promise.all(trails.map((t) => convertOsmToGeojson(t, token)))
         if (trails.length > 0) {
+          body.osm.trails = await Promise.all(trails.map((t) => convertOsmToGeojson(t, token)))
+          const jsonDocs = body.osm.trails.map((doc) => doc.geojson)
+          log('jsonDocs')
+          jsonDocs.forEach((j) => log(j.features[0].properties.name))
+          const insertResults = await discovered.insertMany(jsonDocs)
+          log('jsonDocs insert results', insertResults)
           body.osm.meta.pagination.totalTrails = trails[0].total_count
           body.osm.meta.pagination.limit = PAGE_LIMIT
           body.osm.meta.pagination.offset = ((page - 1) * 10)
