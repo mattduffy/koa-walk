@@ -261,8 +261,8 @@
         <span style="display: none;">
           Total Number of Trail<span id="makeTrailsPlural">s</span> Found: <span id="numberFound">0</span> 
         </span>
-        <div style="overflow-x: scroll;">
-          <ul id="pageLinks" style="display: none; content-overflow: scroll;"></ul>
+        <div style="overflow-x: auto; margin-bottom: 0.75em;">
+          <ul id="pageLinks" style="display: none;"></ul>
         </div>
         <ul id="found-trails" style="">
         </ul>
@@ -1340,8 +1340,9 @@
         for (let i = 1; i <= p.totalPages; i++) {
           const li = document.createElement('li')
           li.innerHTML = `<span data-page=${i}>${i}</span>`
+          li.style.flexShrink = '0'
           li.style.display = 'inline-block'
-          li.style.padding = '0em 1.5em'
+          li.style.padding = '0em 1.2em'
           li.style.borderRadius = '.5em'
           // li.style.backgroundColor = (i === currentPage, 10) ? 'aliceblue' : 'ghostwhite'
           li.style.backgroundColor = (i === currentPage) ? 'aliceblue' : 'ghostwhite'
@@ -1351,7 +1352,14 @@
           ul.appendChild(li)
         }
         ul.style.display = 'flex'
+        ul.style.listStyle = 'none'
+        // align-items: center; gap: 0.35rem; list-style: none; margin: 0; padding: 0.5em 0 0; width: max-content; min-width: 100%;
+        ul.style.alignItems = 'center'
         ul.style.justifyContent = 'space-evenly'
+        ul.style.gap = '0.3rem'
+        ul.style.margin = '0'
+        ul.style.width = 'max-content'
+        ul.style.minWidth = '100%'
         ul.style.padding = '.5em 0em 0em 0em'
       }
       findTrails.makePageLinks = makePageLinks
