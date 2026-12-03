@@ -6,16 +6,100 @@
  * @file src/utils/osmSqlQueries.js
  */
 
+import * as mongoClient from '../daos/impl/mongodb/mongo-client.js'
 import { sql } from '../daos/impl/postgres/postgres-client.js'
 
-const findTrailQueryV2 = ({
+// console.log(mongoClient.db())
+
+async function findCachedTrailsNearSphere({
+  longitude,
+  latitude,
+  radiusMeters,
+  page,
+  PAGE_LIMIT,
+}) {
+  try {
+    const nearSphere = {
+      'features.0.properties.location': {
+        $nearSphere: {
+          $geometry: {
+            type: 'Point',
+            coordinates: [
+              Number.parseFloat(longitude, 10),
+              Number.parseFloat(latitude, 10),
+            ],
+          },
+          $maxDistance: radiusMeters,
+        },
+      },
+    }
+    console.log('$nearSphere query')
+    console.dir(nearSphere, { depth: null })
+    const discovered = mongoClient.client.db().collection('discovered')
+    const cached = await discovered.find(nearSphere)
+      // .sort() // automatically sorted nearest / farthest from location
+      .skip((page - 1) * PAGE_LIMIT)
+      .limit(PAGE_LIMIT)
+      .toArray()
+    cached.forEach((t) => console.log(t.features[0].properties.name))
+    return cached
+  } catch (e) {
+    console.log('MongoDB cached trails $nearSphere query failed.')
+    console.log(e)
+    return false
+  }
+}
+
+async function findCachedTrailsGeoNear({
+  longitude,
+  latitude,
+  radiusMeters,
+  page,
+  PAGE_LIMIT,
+}) {
+  try {
+    const geoNear = [
+      {
+        $geoNear: {
+          near: {
+            type: 'Point',
+            coordinates: [
+              Number.parseFloat(longitude, 10),
+              Number.parseFloat(latitude, 10),
+            ],
+          },
+          distanceField: 'distance_meters',
+          maxDistance: radiusMeters,
+          // query: {},
+          spherical: true,
+        },
+      },
+      { $skip: (page - 1) * PAGE_LIMIT },
+      { $limit: PAGE_LIMIT },
+    ]
+    console.dir(geoNear, { depth: null })
+    const discovered = mongoClient.client.db().collection('discovered')
+    const cursor = await discovered.aggregate(geoNear)
+    const cached = await cursor.toArray()
+    cached.forEach((t) => console.log(t.features[0].properties.name, t.distance_meters))
+    return cached
+  } catch (e) {
+    console.log('MongoDB cached trails query failed.')
+    console.log(e)
+    return false
+  }
+}
+
+function findTrailQueryV2({
   longitude,
   latitude,
   type,
   radiusMeters,
   page,
   PAGE_LIMIT,
-}) => sql`WITH search_point AS (
+}, excludeArray) {
+  console.log(excludeArray)
+  return sql`WITH search_point AS (
     SELECT ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857) AS geom
     ),
     nearby_lines AS (
@@ -139,6 +223,7 @@ const findTrailQueryV2 = ({
         END AS sequenced_coordinates
     FROM paginated p
     ORDER BY p.distance_meters ASC, p.source_priority ASC, p.source_type ASC, p.id ASC;`
+}
 
 /**
  * Build the parameterized query to find trails near a point.  Returns a postgres.js
@@ -147,97 +232,103 @@ const findTrailQueryV2 = ({
  * @param {Object} o - Query parameters.
  * @return {PendingQuery} Lazy postgres.js query object.
  */
-const findTrailsQueryV1 = ({
+function findTrailsQueryV1({
   longitude,
   latitude,
   type,
   radiusMeters,
   page,
   PAGE_LIMIT,
-}) => sql`WITH nearby_ways AS (
-            SELECT osm_id, way 
-            FROM planet_osm_line
-            WHERE ST_DWithin(
-                way, 
-                ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857), 
-                ${radiusMeters}
-            )
-            UNION ALL
-            SELECT osm_id, way 
-            FROM planet_osm_roads
-            WHERE ST_DWithin(
-                way, 
-                ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857), 
-                ${radiusMeters} 
-            )
-        ),
-        matched_relations AS (
-            SELECT 
-                r.id AS relation_id,
-                r.tags->>'name' AS route_name,
-                r.tags AS relation_tags,
-                MIN(ST_Distance(
-                    nw.way,
-                    ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857)
-                )) AS distance_meters
-            FROM 
-                planet_osm_rels r --
-            JOIN LATERAL unnest(planet_osm_member_ids(r.members, 'W')) AS way_id ON true
-            JOIN nearby_ways nw ON nw.osm_id = way_id
-            WHERE 
-                (
-                  r.tags->>'route' = ${type}
-                  OR r.tags->>'route' = 'foot'
-                  OR r.tags->>'highway' = 'pedestrian' -- add tag check for highway=pedestrian
-                  OR r.tags->>'highway' = 'path'       -- add tag check for highway=path
-                  OR r.tags->>'highway' = 'footway'    -- add tag check for highway=footway
-                )
-            GROUP BY 
-                r.id, r.tags
-        ),
-        paginated AS (
-            SELECT 
-                relation_id,
-                route_name,
-                relation_tags,
-                distance_meters,
-                COUNT(*) OVER() AS total_count
-            FROM 
-                matched_relations
-            ORDER BY 
-                distance_meters ASC
-            LIMIT ${PAGE_LIMIT}
-            OFFSET ( (${page} - 1) * ${PAGE_LIMIT} )
-        )
-        SELECT 
-            p.relation_id,
-            p.route_name,
-            p.relation_tags,
-            ROUND(p.distance_meters::numeric, 2) AS distance_meters,
-            p.total_count,
-            -- Replaces node IDs with a sequential JSONB array of {lon, lat} coordinate objects
-            (
-                SELECT jsonb_agg(
-                    jsonb_build_object(
-                        'lon', n.lon::double precision / 10000000.0,
-                        'lat', n.lat::double precision / 10000000.0
-                    )
-                    ORDER BY m.ord, node_idx
-                )
-                FROM planet_osm_rels r2
-                CROSS JOIN LATERAL jsonb_array_elements(r2.members)
-                  WITH ORDINALITY AS m(elem, ord)
-                JOIN planet_osm_ways w ON w.id = (elem->>'ref')::bigint
-                CROSS JOIN LATERAL unnest(w.nodes) WITH ORDINALITY AS n_idx(node_id, node_idx)
-                JOIN planet_osm_nodes n ON n.id = node_id
-                WHERE r2.id = p.relation_id AND elem->>'type' = 'W'
-            ) AS sequenced_coordinates
-        FROM 
-            paginated p
-        ORDER BY 
-            p.distance_meters ASC;`
+}, excludeArray) {
+  console.log(excludeArray)
+  return sql`
+    WITH nearby_ways AS (
+          SELECT osm_id, way 
+          FROM planet_osm_line
+          WHERE ST_DWithin(
+              way, 
+              ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857), 
+              ${radiusMeters}
+          )
+          UNION ALL
+          SELECT osm_id, way 
+          FROM planet_osm_roads
+          WHERE ST_DWithin(
+              way, 
+              ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857), 
+              ${radiusMeters} 
+          )
+      ),
+      matched_relations AS (
+          SELECT 
+              r.id AS relation_id,
+              r.tags->>'name' AS route_name,
+              r.tags AS relation_tags,
+              MIN(ST_Distance(
+                  nw.way,
+                  ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857)
+              )) AS distance_meters
+          FROM 
+              planet_osm_rels r --
+          JOIN LATERAL unnest(planet_osm_member_ids(r.members, 'W')) AS way_id ON true
+          JOIN nearby_ways nw ON nw.osm_id = way_id
+          WHERE 
+              (
+                r.tags->>'route' = ${type}
+                OR r.tags->>'route' = 'foot'
+                OR r.tags->>'highway' = 'pedestrian' -- add tag check for highway=pedestrian
+                OR r.tags->>'highway' = 'path'       -- add tag check for highway=path
+                OR r.tags->>'highway' = 'footway'    -- add tag check for highway=footway
+              )
+          GROUP BY 
+              r.id, r.tags
+      ),
+      paginated AS (
+          SELECT 
+              relation_id,
+              route_name,
+              relation_tags,
+              distance_meters,
+              COUNT(*) OVER() AS total_count
+          FROM 
+              matched_relations
+          ORDER BY 
+              distance_meters ASC
+          LIMIT ${PAGE_LIMIT}
+          OFFSET ( (${page} - 1) * ${PAGE_LIMIT} )
+      )
+      SELECT 
+          p.relation_id,
+          p.route_name,
+          p.relation_tags,
+          ROUND(p.distance_meters::numeric, 2) AS distance_meters,
+          p.total_count,
+          -- Replaces node IDs with a sequential JSONB array of {lon, lat} coordinate objects
+          (
+              SELECT jsonb_agg(
+                  jsonb_build_object(
+                      'lon', n.lon::double precision / 10000000.0,
+                      'lat', n.lat::double precision / 10000000.0
+                  )
+                  ORDER BY m.ord, node_idx
+              )
+              FROM planet_osm_rels r2
+              CROSS JOIN LATERAL jsonb_array_elements(r2.members)
+                WITH ORDINALITY AS m(elem, ord)
+              JOIN planet_osm_ways w ON w.id = (elem->>'ref')::bigint
+              CROSS JOIN LATERAL unnest(w.nodes) WITH ORDINALITY AS n_idx(node_id, node_idx)
+              JOIN planet_osm_nodes n ON n.id = node_id
+              WHERE r2.id = p.relation_id AND elem->>'type' = 'W'
+          ) AS sequenced_coordinates
+      FROM 
+          paginated p
+      ORDER BY 
+          p.distance_meters ASC;`
+}
 
 export {
+  findCachedTrailsGeoNear,
+  findCachedTrailsNearSphere,
   findTrailsQueryV1,
   findTrailQueryV2,
 }
