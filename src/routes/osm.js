@@ -14,7 +14,11 @@ import { ramerDouglasPeucker } from '@mattduffy/calories/rdp.js'
 import { createAccessToken } from '../utils/accessTokens.js'
 import { _log, _error } from '../utils/logging.js'
 // import * as mongoClient from '../daos/impl/mongodb/mongo-client.js'
-import { findTrailsQueryV1 } from '../utils/osmSqlQueries.js'
+import {
+  findCachedTrailsGeoNear,
+  findCachedTrailsNearSphere,
+  findTrailsQueryV1,
+} from '../utils/osmDBQueries.js'
 import {
   addIpToSession,
   doTokensMatch,
@@ -338,30 +342,7 @@ router.get(
         // and cached in app database. Benefit to this aggregation query is the
         // calculated distance value from the user's current location, so the
         // results can be interleaved with osm sql query results.
-        const geoNear = [
-          {
-            $geoNear: {
-              near: {
-                type: 'Point',
-                coordinates: [
-                  Number.parseFloat(queryParams.longitude, 10),
-                  Number.parseFloat(queryParams.latitude, 10),
-                ],
-              },
-              distanceField: 'distance_meters',
-              maxDistance: radiusMeters,
-              // query: {},
-              spherical: true,
-            },
-          },
-          { $skip: (page - 1) * PAGE_LIMIT },
-          { $limit: PAGE_LIMIT },
-        ]
-        console.dir(geoNear, { depth: null })
-        const cursor = await discovered.aggregate(geoNear)
-        cached = await cursor.toArray()
-        log('$geoNear results')
-        cached.forEach((t) => log(t.features[0].properties.name, t.distance_meters))
+        const cachedTrailsGeoNear = await findCachedTrailsGeoNear(queryParams)
       } catch (e) {
         err('$geoNear query failed to retrieve trails from mongodb discovered collection')
         err(e)
@@ -373,35 +354,13 @@ router.get(
         // calculated distance from user's current location, which is inconvenient. Results
         // are sorted relative to each (nearest to farthest) from user's location, but how
         // to interleave with osm sql query results?
-        const nearSphere = {
-          'features.0.properties.location': {
-            $nearSphere: {
-              $geometry: {
-                type: 'Point',
-                coordinates: [
-                  Number.parseFloat(queryParams.longitude, 10),
-                  Number.parseFloat(queryParams.latitude, 10),
-                ],
-              },
-              $maxDistance: queryParams.radiusMeters,
-            },
-          },
-        }
-        log('$nearSphere query')
-        console.dir(nearSphere, { depth: null })
-        cached = await discovered.find(nearSphere)
-          // .sort() // automatically sorted nearest / farthest from location
-          .skip((page - 1) * PAGE_LIMIT)
-          .limit(PAGE_LIMIT)
-          .toArray()
-        log('$nearSphere results')
-        cached.forEach((t) => log(t.features[0].properties.name))
+        const cachedTrailsNearSphere = await findCachedTrailsNearSphere(queryParams)
       } catch (e) {
         err('$nearSphere query failed to retrieve trails from mongodb discovered collection')
         err(e)
       }
       try {
-        // Exclude trails returned from mongodb app database.  Pass osm relation_id's in
+        // @TODO: Exclude trails returned from mongodb app database.  Pass osm relation_id's in
         // an array, or some other uniquely identifiable values, to findTrailsQueryV1() function.
         // Dummy array for the moment.
         const excludeArray = []
