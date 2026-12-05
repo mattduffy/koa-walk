@@ -2247,7 +2247,7 @@
         document.querySelector('h4#walkNameH4').textContent = 
           e.walk.features[0].properties.name
         document.querySelector('h5#walkLocationH5').textContent = 
-          e.walk.features[0].properties.location
+          e.walk.features[0].properties.geocode
         if (e.walk.features[0].properties.terrain) {
           const spanWalkTerrain = document.querySelector('span#terrainType')
           spanWalkTerrain.textContent = e.walk.features[0].properties.terrain.text
