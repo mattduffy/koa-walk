@@ -10,7 +10,7 @@
  */
 
 import path from 'node:path'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import * as mongoClient from '../../daos/impl/mongodb/mongo-client.js'
 import { _log, _error } from '../logging.js'
@@ -22,10 +22,48 @@ const appRoot = path.resolve(`${__dirname}/../../..`)
 const log = _log.extend('utils:rename-location-field')
 const error = _error.extend('utils:rename-location-field')
 const dryRun = process.argv.includes('--dry-run')
+const restore = process.argv.includes('--restore')
+const dump = process.argv.includes('--dump')
+const doLocation = process.argv.includes('--location')
+const doGeocode = process.argv.includes('--geocode')
 
-async function migrate() {
+async function restoreWalks() {
+  const restored = mongoClient.client.db().collection('restored')
+  log(`restore: ${restore}`)
+  log(`docs before: ${await restored.countDocuments()}`)
+  try {
+    const filepath = path.resolve(appRoot, 'tmp', 'saved-walks.json')
+    log(`file path: ${filepath}`)
+    const data = readFileSync(filepath, 'utf-8')
+    const jsonData = JSON.parse(data)
+    const insertModels = jsonData.map((doc) => {
+      const myDoc = doc
+      // log(`_id: ${doc._id}, userId: ${doc.userId}`)
+      const _id = new mongoClient.ObjectId(doc._id)
+      const userId = (doc.userId !== 'annonymous')
+        ? new mongoClient.ObjectId(doc.userId) : doc.userId
+      myDoc._id = _id
+      myDoc.userId = userId
+      const walk = {
+        insertOne: {
+          document: myDoc,
+        },
+      }
+      // log(`myDoc._id: ${myDoc._id}, myDoc.userId: ${myDoc.userId}`)
+      return walk
+    })
+    const result = await restored.bulkWrite(insertModels)
+    log(result)
+  } catch (e) {
+    error('Failed to restore walks data.')
+    error(e)
+    throw new Error(e)
+  }
+}
+
+async function dumpWalks() {
   const walks = mongoClient.client.db().collection('walks')
-  log(`dry run: ${dryRun}`)
+  log(`dump walks: ${dump}`)
   log(`docs before: ${await walks.countDocuments()}`)
 
   // 1. Grab all the saved walks and dump them into tmp/saved-walks.json.
@@ -40,42 +78,61 @@ async function migrate() {
     error(e)
     throw new Error(e)
   }
+}
 
-  // 2. Rename existing locaction field to geocode and create a new location
-  // field that is a geojson { type: 'Point', coordinates: [lon, lat] }
-  if (!dryRun) {
+async function migrate() {
+  const walks = mongoClient.client.db().collection('walks')
+  log(`dry run: ${dryRun}`)
+  log(`docs before: ${await walks.countDocuments()}`)
+
+  // 1. Create a new field named
+  //    features[0]properties.geocode and set the value to the
+  //    current value of features[0]properties.location.
+  if (doGeocode && !dryRun) {
     try {
-      log('about to $rename the location field to geocode')
-      const docs = await walks
-        .updateMany(
-          { 'features.properties.location': { $ne: null } },
-          {
-            $rename: { 'features.properties.location': 'features.0.properties.geocode' },
-          },
-        )
-      log(`docs found: ${docs}`)
+      log('about to copy the location field to geocode')
+      const docs = await walks.find().toArray()
+      await Promise.all(
+        docs.map(async (doc) => {
+          // log(`myDoc location: ${doc.features[0].properties.location}`)
+          const myDoc = doc
+          myDoc.features[0].properties.geocode = doc.features[0].properties.location
+          // log(`myDoc geocode: ${doc.features[0].properties.geocode}`)
+          await walks.replaceOne({ _id: doc._id }, myDoc)
+        }),
+      )
+      log('docs found', docs)
     } catch (e) {
       error('Failed to $rename location field to geocode.')
       error(e)
       throw new Error(e)
     }
+  }
+  if (doLocation && !dryRun) {
+    // 2. Change the current value of
+    //    features[0]properties.location to a new value of
+    //    { type: 'Point', coordinates: [<lon>, <lat>] }
+    //    where the coordinates value is the first to elements (longitude and latitude)
+    //    values of the first element in the features[0]geometry.coordinates array.
     try {
-      log('about to $set the location field to first element of coordinates array.')
-      const docs = await walks
-        .updateMany(
-          { 'features.properties.location': { $ne: null } },
-          {
-            $set: {
-              'features.properties.location': {
-                type: 'Point',
-                coordinates: { $arrayElemAt: ['$features.geometry.coordinates', 0] },
-              },
-            },
-          },
-        )
-      log(`docs found: ${docs}`)
+      log('about to change the location field to geojson Point value.')
+      const docs = await walks.find().toArray()
+      await Promise.all(
+        docs.map(async (doc) => {
+          const myDoc = doc
+          myDoc.features[0].properties.location = {
+            type: 'Point',
+            coordinates: [
+              myDoc.features[0].geometry.coordinates[0][0],
+              myDoc.features[0].geometry.coordinates[0][1],
+            ],
+          }
+          await walks.replaceOne({ _id: doc._id }, myDoc)
+        }),
+      )
+      log('docs found', docs)
     } catch (e) {
-      error('Failed to $set location field to first element of coordinates array.')
+      error('Failed to $set location field to $firstN element of coordinates array.')
       error(e)
       throw new Error(e)
     }
@@ -86,7 +143,13 @@ async function migrate() {
 }
 
 try {
-  await migrate()
+  if (dump) {
+    await dumpWalks()
+  } else if (restore) {
+    await restoreWalks()
+  } else {
+    await migrate()
+  }
 } catch (e) {
   error('walks collection migration failed')
   error(e)
