@@ -252,7 +252,7 @@ async function csp(ctx, next) {
     + `style-src 'self' ${p}://${d} 'unsafe-inline' 'nonce-${nonce}'; `
     + `style-src-attr 'self' ${p}://${d} 'unsafe-inline'; `
     + `style-src-elem 'self' ${p}://${d} 'unsafe-inline'; `
-    + `script-src 'self' ${p}://${d} `
+    + `script-src 'self' 'unsafe-inline' ${p}://${d} `
       + `*.apple-mapkit.com *.geo.apple.com *.geo.apple.com 'wasm-unsafe-eval' 'nonce-${nonce}'; `
     + `script-src-attr 'self' ${p}://${d} 'nonce-${nonce}'; `
     + `script-src-elem 'self' ${p}://${d} 'nonce-${nonce}'; `
