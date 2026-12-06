@@ -73,6 +73,7 @@
         const container = document.querySelector('div#container')
         const app = container.querySelector('div#app')
         const newTab = container.querySelector('div#new')
+        toggleAuthenticatedFields()
         toggleTab(newTab.dataset.tab)
       }
       function showSearch(o) {
@@ -90,6 +91,18 @@
         const maps  = container.querySelector('div#maps')
         toggleButtons(o)
         toggleTab('maps')
+      }
+      function toggleAuthenticatedFields() {
+        const elements = document.querySelectorAll('*[data-authRequired="1"]')
+        if (window?.isAuthenticated) {
+          elements.forEach((el) => {
+            el.style.display = ''
+          })
+        } else {
+          elements.forEach((el) => {
+            el.style.display = 'none'
+          })
+        }
       }
       function hide(t) {
         t.style.display = 'none'
