@@ -420,7 +420,7 @@ xsi:schemaLocation="`
   </metadata>
   <trk>
      <name>${walk.features[0].properties.name}</name>
-     <cmt>${walk.features[0].properties.location}</cmt>
+     <cmt>${walk.features[0].properties.geocode}</cmt>
      <desc>
          Duration: ${
   new Date(walk.features[0].properties.duration)
@@ -468,7 +468,7 @@ function kmlTrack(walk) {
     <description>
       <![CDATA[
       <p>${walk.features[0].properties.name}</p>
-      <p>${walk.features[0].properties.location}</p>
+      <p>${walk.features[0].properties.geocode}</p>
       <p>${niceDate}</p>
       <p>Duration ${new Date(walk.features[0].properties.duration)
     .toISOString().slice(11, 19)}</p> 
@@ -563,7 +563,7 @@ function kmlTrack(walk) {
       <name>walk route</name>
       <description>
       <![CDATA[<p>${walk.features[0].properties.name}</p>
-      <p>${walk.features[0].properties.location}</p>
+      <p>${walk.features[0].properties.geocode}</p>
       <p>${niceDate}</p>
       <p>Duration ${new Date(walk.features[0].properties.duration)
     .toISOString().slice(11, 19)}</p> 
@@ -637,7 +637,7 @@ function kmlLineString(walk) {
       <styleUrl>#myWalkStyle</styleUrl> 
       <description>
         <![CDATA[<h3>${walk.features[0].properties.name}</h3>
-        <h4>${walk.features[0].properties.location}</h4>
+        <h4>${walk.features[0].properties.geocode}</h4>
         <h4>${niceDate}</h4>
         <p>Duration ${new Date(walk.features[0].properties.duration)
     .toISOString().slice(11, 19)}</p> 
@@ -973,6 +973,7 @@ async function logout(data) {
 function startWalk(s) {
   console.log('worker::startWalk(s)', s)
   walkState.name = s.name
+  walkState.geocode = s.geocode
   walkState.location = s.location
   walkState.weights = s.weights
   walkState.bmr = s.bmr

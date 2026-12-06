@@ -44,6 +44,7 @@ class State extends Subject {
       active: false,
       date: null,
       name: null,
+      geocode: null,
       location: null,
       startTime: null,
       startPosition: null,
@@ -79,6 +80,7 @@ class State extends Subject {
     this.state.active = false
     this.state.date = null
     this.state.name = null
+    this.state.geocode = null
     this.state.location = null
     this.state.startTime = null
     this.state.startPosition = null
@@ -256,7 +258,15 @@ class State extends Subject {
     return this.state.name
   }
 
-  set location(location = '') {
+  set geocode(g = '') {
+    this.state.geocode = g
+  }
+
+  get geocode() {
+    return this.state.geocode
+  }
+
+  set location(location = { type: 'Point', coordinates: [] }) {
     this.state.location = location
   }
 
@@ -559,6 +569,7 @@ class State extends Subject {
             version: this.state.VERSION,
             date: this.state.date,
             name: this.state.name,
+            geocode: this.state.geocode,
             location: this.state.location,
             startTime: this.state.startTime,
             endTime: this.state.endTime,
@@ -580,10 +591,10 @@ class State extends Subject {
               },
             ),
             // pandolfCalories: pCalories,
-            pandolfCalories: ensembleCalories.pandolf,
+            pandolfCalories: ensembleCalories?.pandolf ?? 0,
             // lcdaCalories: lCalories,
-            lcdaCalories: ensembleCalories.lcda,
-            minimumMechanicsCalories: ensembleCalories.minMech,
+            lcdaCalories: ensembleCalories?.lcda ?? 0,
+            minimumMechanicsCalories: ensembleCalories?.minMech ?? 0,
             weights: this.state.weights,
             terrain: this.state.terrain,
             shoe: this.state.shoe,
@@ -618,7 +629,7 @@ class State extends Subject {
     <description>
       <![CDATA[
       <p>${this.state.name}</p>
-      <p>${this.state.location}</p>
+      <p>${this.state.geocode}</p>
       <p>${niceDate}</h4>
       <p>Duration ${new Date(this.state.duration)
     .toISOString().slice(11, 19)}</p> 
@@ -710,7 +721,7 @@ class State extends Subject {
       <name>walk route</name>
       <description>
         <![CDATA[<p>${this.name}</p>
-        <p>${this.location}</p>
+        <p>${this.geocode}</p>
         <p>${niceDate}</p>
         <p>Duration ${new Date(this.duration)
     .toISOString().slice(11, 19)}</p> 
@@ -776,7 +787,7 @@ class State extends Subject {
       <visibility>1</visibility>
       <description><![CDATA[
         <h3>${this.state.name}</h3>
-        <h4>${this.state.location}</h4>
+        <h4>${this.state.geocde}</h4>
         <h4>${niceDate}</h4>
         <p>Duration ${new Date(this.state.duration)
     .toISOString().slice(11, 19)}</p> 
