@@ -185,9 +185,9 @@
         <br>
         <input type="text" id="name" size=45 value="" autocomplete="off">
         <br>
-        <label for="location">Location</label>
+        <label for="geocode">Location</label>
         <br>
-        <input type="text" id="location" size=45 value="">
+        <input type="text" id="geocode" size=45 value="">
         <br>
         <label for="coords">Starting Coordinates</label>
         <br>
@@ -203,8 +203,8 @@
           <br>
           <span id="weightsMsg" style="display: none; color: red;"></span>
         </span>
-        <label name="shoeLabel" style="float: left;">Shoes
-          <select name="shoeSelect" id="shoeSelectId">
+        <label name="shoeLabel" style="float: left; display: none;" data-authRequired="1">Shoes
+          <select name="shoeSelect" id="shoeSelectId" style="display: none;" data-authRequired="1">
             <% if (preferences.shoes && preferences.shoes.length > 0) {
               preferences.shoes.map((shoe) => { %>
               <option value="<%= shoe %>"><%= shoe %></option> 
@@ -1008,9 +1008,9 @@
         value: Number.parseFloat(terrainField.selectedOptions[0].value || 1.1),
         text: terrainField.selectedOptions[0].textContent,
       }
-      const shoeField = startWalkForm.children.namedItem('shoeLabel').children[0]
+      const shoeField = startWalkForm.children.namedItem('shoeLabel')?.children[0] || null
       console.log(shoeField)
-      const shoeValue = shoeField.selectedOptions[0].value || ''
+      const shoeValue = shoeField?.selectedOptions[0]?.value || ''
       const bmr = {
         weight: Number.parseInt(
           document.querySelector('input[type=text]#bodyWeightId').value / 2.2
@@ -1020,7 +1020,8 @@
         sex: document.querySelector('input[type=text]#sexId').value,
       }
       const name = startWalkForm.children.namedItem('name').value
-      const location = startWalkForm.children.namedItem('location').value
+      // const location = startWalkForm.children.namedItem('location').value
+      const geocode = startWalkForm.children.namedItem('geocode').value
       startWalkForm.style.display = 'none'
       const startButton = document.querySelector('button#start')
       startButton.disabled = true
@@ -1039,7 +1040,15 @@
       window.walking.startTime = _d
       window.walking.date = _d
       window.walking.name = name
-      window.walking.location = location
+      window.walking.geocode = geocode
+      // window.walking.location = location
+      window.walking.location = {
+        type: 'Point',
+        coordinates: [
+          window.walking.currentPosition.longitude,
+          window.walking.currentPosition.latitude,
+        ],
+      }
       window.walking.terrain = terrain
       window.walking.weights.body = bodyWeight
       window.walking.weights.ruck = ruckWeight
@@ -1053,7 +1062,8 @@
         TASK: 'START_WALK',
         c, 
         name,
-        location,
+        geocode,
+        location: window.walking.location,
         date: _d,
         startTime: _d,
         weights: window.walking.weights,
@@ -1965,6 +1975,28 @@
     }
     doLogout.finish = finish
   }
+  window.showCountBadge = function(n = 0, el = null) {
+    if (n === 0 || el === null) return
+    const l = window.walking.state?.localListCache ?? {length: 0}
+    const r = window.walking.state?.remoteListCache ?? {length: 0}
+    const t = l.length + r.length
+    log(
+      `localListCache: ${l.length} + `
+      + `remoteListCache: ${r.length} = ${l.length + r.length}`
+    )
+    const listTabIconRect = el.getBoundingClientRect() ?? {x: 0, y: 0}
+    const badge = el.parentNode.querySelector('div.countBadge') || (() => {
+      const div = document.createElement('div')
+      div.classList.add('countBadge')
+      div.style.display = 'inline-flex'
+      el.after(div)
+      // log('created', div)
+      return div
+    })()
+    badge.style.top = `${listTabIconRect.y + 1}px`
+    badge.style.left = `${listTabIconRect.x + 42}px`
+    badge.innerText = (t < 10) ? ` ${t} ` : `${t}`
+  }
   window.getList = async function() {
     const DIV = document.querySelector('div#list')
     const LISTDIV = DIV.querySelector('div#list-div')
@@ -2043,23 +2075,6 @@
           replaceList.push(li)
         })
         remoteWalks.replaceChildren(...replaceList)
-        // Array.from(remoteWalks.children).forEach((li, i) => {
-        //   console.log(li.getBoundingClientRect())
-        //   const liPixelWidth = li.getBoundingClientRect().width
-        //   const fontEmToPixelSize = Number.parseFloat(
-        //     window.getComputedStyle(li).fontSize, 10,
-        //   )
-        //   const text = li.children[0].textContent
-        //   console.log('liPixelWidth', liPixelWidth)
-        //   console.log('fontEmToPixelSize', fontEmToPixelSize)
-        //   console.log('liPixelWidth / fontEmToPixelSize:', liPixelWidth / fontEmToPixelSize)
-        //   console.log('text.length * fontEmToPixelSize:', text.length * fontEmToPixelSize)
-        //   const truncateAtLength = Math.floor(
-        //     Math.min((liPixelWidth/fontEmToPixelSize), (text.lenth * fontEmToPixelSize))
-        //   )
-        //   console.log('truncateAtLength', truncateAtLength)
-        //   console.log(i, truncateText(text, truncateAtLength, li))
-        // })
       }
       const localList = window.walking.state?.localListCache ?? []
       total += localList.length
@@ -2095,8 +2110,6 @@
           localList.forEach((w) => {
             // log(w)
             const li = document.createElement('li')
-            // li.style.marginLeft = '-1.5em'
-            // li.style.padding = '5px 0px'
             const fmt = {year: 'numeric', month: 'short', day: 'numeric'}
             li.innerHTML = `${new Date(w.date).toLocaleString('en-US', fmt)} `
               + '<span data-show-id="'
@@ -2135,28 +2148,7 @@
         s.addEventListener('click', exportWalkAs)
       })
     }
-    window.showCountBadge = function(n = 0, el = null) {
-      if (n === 0 || el === null) return
-      const l = window.walking.state?.localListCache ?? {length: 0}
-      const r = window.walking.state?.remoteListCache ?? {length: 0}
-      const t = l.length + r.length
-      log(
-        `localListCache: ${l.length} + `
-        + `remoteListCache: ${r.length} = ${l.length + r.length}`
-      )
-      const listTabIconRect = el.getBoundingClientRect() ?? {x: 0, y: 0}
-      const badge = el.parentNode.querySelector('div.countBadge') || (() => {
-        const div = document.createElement('div')
-        div.classList.add('countBadge')
-        div.style.display = 'inline-flex'
-        el.after(div)
-        // log('created', div)
-        return div
-      })()
-      badge.style.top = `${listTabIconRect.y + 1}px`
-      badge.style.left = `${listTabIconRect.x + 42}px`
-      badge.innerText = (t < 10) ? ` ${t} ` : `${t}`
-    }
+    
     window.getList.renderLists = renderLists
     function finish(e) {
       log('getList.finish', e)
@@ -2333,7 +2325,7 @@
         }
         window.showWalk.finish.changeModel = changeModel
         spanCaloriesBurned.textContent = Math.round(
-          _walk.features[0].properties[selected].totalKcal
+          _walk.features[0].properties[selected]?.totalKcal ?? 0
         )
                
         divList.style.display = 'none'
@@ -2759,7 +2751,8 @@
       // new walk div content
       if (!window.walking.active) {
         document.querySelector('input[id="name"]').value = (subLocality) ? subLocality : name
-        document.querySelector('input[id="location"]').value = `${(name) ? name : ''}`
+        // document.querySelector('input[id="location"]').value = `${(name) ? name : ''}`
+        document.querySelector('input[id="geocode"]').value = `${(name) ? name : ''}`
           + `${(locality) ? ', ' + locality : ''}`
           + `${(administrativeAreaCode) ? ', ' + administrativeAreaCode : ''}`
       }
