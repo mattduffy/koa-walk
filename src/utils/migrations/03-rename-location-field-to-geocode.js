@@ -5,8 +5,8 @@
  * @description Rename features[0].properties.location field to ...geocode on existing docs,
  * then create the unique geospatial index in the old ...location field with geojson
  * Point document.
- * Usage: DEBUG=* node src/utils/migrations/rename-location-field-to-geocode.js [--dry-run]
- * @file src/utils/migrations/rename-location-field-to-geocode.js
+ * Usage: DEBUG=* node src/utils/migrations/03-rename-location-field-to-geocode.js [--dry-run]
+ * @file src/utils/migrations/03-rename-location-field-to-geocode.js
  */
 
 import path from 'node:path'
@@ -26,6 +26,8 @@ const restore = process.argv.includes('--restore')
 const dump = process.argv.includes('--dump')
 const doLocation = process.argv.includes('--location')
 const doGeocode = process.argv.includes('--geocode')
+
+const VERSION = 0.3
 
 async function restoreWalks() {
   const restored = mongoClient.client.db().collection('restored')
@@ -91,11 +93,13 @@ async function migrate() {
   if (doGeocode && !dryRun) {
     try {
       log('about to copy the location field to geocode')
-      const docs = await walks.find().toArray()
+      const lessThanVersion = { 'features[0].properties.version': { $lt: VERSION } }
+      const docs = await walks.find(lessThanVersion).toArray()
       await Promise.all(
         docs.map(async (doc) => {
           // log(`myDoc location: ${doc.features[0].properties.location}`)
           const myDoc = doc
+          myDoc.features[0].properties.version = VERSION
           myDoc.features[0].properties.geocode = doc.features[0].properties.location
           // log(`myDoc geocode: ${doc.features[0].properties.geocode}`)
           await walks.replaceOne({ _id: doc._id }, myDoc)
@@ -116,10 +120,12 @@ async function migrate() {
     //    values of the first element in the features[0]geometry.coordinates array.
     try {
       log('about to change the location field to geojson Point value.')
-      const docs = await walks.find().toArray()
+      const equalsVersion = { 'features[0].properties.version': { $eq: VERSION } }
+      const docs = await walks.find(equalsVersion).toArray()
       await Promise.all(
         docs.map(async (doc) => {
           const myDoc = doc
+          myDoc.features[0].properties.version = VERSION
           myDoc.features[0].properties.location = {
             type: 'Point',
             coordinates: [
