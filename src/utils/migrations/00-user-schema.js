@@ -2,7 +2,7 @@
  * @summary Schema migrations for the User object model.
  * @module @mattduffy/koa-stub
  * @author Matthew Duffy <mattduffy@gmail.com>
- * @file src/utils/migrations/user-schema.js A schema migration .
+ * @file src/utils/migrations/00-user-schema.js A schema migration .
  */
 
 import { client } from '../../daos/impl/mongodb/mongo-client.js'
