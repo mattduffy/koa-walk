@@ -522,6 +522,8 @@ class State extends Subject {
   }
 
   get geojson() {
+    // [0] property longitude
+    // [1] property latitude
     // [2] property unsanctioned by geojson spec (heading)
     // [3] property unsanctioned by geojson spec (altitude)
     // [4] property unsanctioned by geojson spec (gps accuracy)
@@ -554,12 +556,12 @@ class State extends Subject {
     // const minCalories = this.minimumMechanicsCalories(coords, this.state.bmr, lcdaOptions)
     const ensembleCalories = this.calorieEnsemble(coords, calorieOptions)
     return {
-      crs: {
-        type: 'name',
-        properties: {
-          name: 'urn:ogc:def:crs:OGC:1.3:CRS84',
-        },
-      },
+      // crs: {
+      //   type: 'name',
+      //   properties: {
+      //     name: 'urn:ogc:def:crs:OGC:1.3:CRS84',
+      //   },
+      // },
       type: 'FeatureCollection',
       features: [
         {
