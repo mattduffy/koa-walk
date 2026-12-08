@@ -36,8 +36,8 @@ class App {
   #encJWKKeyPath
 
   constructor(config = {}) {
-    this.log = appLog.extend('constructor')
-    // const error = appError.extend('constructor')
+    this.log = appLog.extend(':constructor')
+    // const error = appError.extend(':constructor')
     this.log('The App model constructor.')
 
     this._config = config
@@ -56,8 +56,8 @@ class App {
   }
 
   async init() {
-    const log = appLog.extend('init')
-    const error = appError.extend('init')
+    const log = appLog.extend(':init')
+    const error = appError.extend(':init')
     let dirExists
     try {
       stat(this._keyDir)
@@ -98,9 +98,44 @@ class App {
     }
   }
 
+  static async collectionVersion(db, siteName, col) {
+    const log = appLog.extend(`:getSchemaVersion(${col})`)
+    const error = appLog.extend(`:getSchemaVersion(${col})`)
+    const collectionName = `${col}Schema`
+    let version = null
+    try {
+      const projectFields = { projection: { _id: 0 } }
+      projectFields.projection[collectionName] = 1
+      // const query = { name: this._siteName }
+      const query = { name: siteName }
+      log(query, projectFields)
+      version = await db.findOne(query, projectFields)
+      log('collection schema version', col, version)
+    } catch (e) {
+      error(`Failed to get schema version for collection: ${col}`)
+    }
+    return version[collectionName] ?? null
+  }
+
+  static async updateCollectionVersion(db, siteName, col, ver) {
+    const log = appLog.extend(`:updateCollectionVersion(${col}, ${ver})`)
+    const error = appLog.extend(`:updateCollectionVersion(${col}, ${ver})`)
+    let result
+    try {
+      const query = { name: siteName }
+      const update = { $set: { } }
+      update.set[`${col}Schema`] = ver
+      result = await db.updateOne(query, update)
+      log('collection schema version', col, ver)
+    } catch (e) {
+      error(`Failed to update schema version: ${ver}, for collection: ${col}`)
+    }
+    return result.matchedCount
+  }
+
   async keys() {
-    const log = appLog.extend('keys')
-    const error = appError.extend('keys')
+    const log = appLog.extend(':keys')
+    const error = appError.extend(':keys')
     this._keys = (await this._db.findOne(
       { name: this._siteName },
       { projection: { keys: 1 } },
