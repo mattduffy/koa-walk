@@ -9,6 +9,7 @@
 import Router from '@koa/router'
 import { ulid } from 'ulid'
 import { ObjectId } from 'mongodb'
+import { App } from '../models/app.js'
 // import { Users } from '../models/users.js'
 // import { models as calorieModels } from '@mattduffy/calories'
 import { _log, _error } from '../utils/logging.js'
@@ -77,8 +78,9 @@ router.get('index', '/', addIpToSession, hasFlash, async (ctx) => {
   log('isAuthenticated: ', ctx.state.isAuthenticated ?? false)
   log('preferences: ', ctx.state?.sessionUser?.preferences)
   log('preferences.orientation: ', ctx.state?.sessionUser?.preferences?.orientation)
-  // const models = calorieModels()
 
+  const db = ctx.state.mongodb.client.db(ctx.state.mongodb.client.dbName)
+    .collection('app')
   const locals = {
     csrfToken,
     sessionUser: ctx.state.sessionUser,
@@ -87,8 +89,7 @@ router.get('index', '/', addIpToSession, hasFlash, async (ctx) => {
     title: `${ctx.app.site}: Walk`,
     isAuthenticated: ctx.state.isAuthenticated ?? false,
     preferences: ctx.state.sessionUser?.preferences ?? false,
-    VERSION: 0.2,
-    // calorieModels: models,
+    VERSION: await App.collectionVersion(db, ctx.app.site, 'walk'),
   }
   await ctx.render('index', locals)
 })
