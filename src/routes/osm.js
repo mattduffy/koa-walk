@@ -13,11 +13,11 @@ import { pointDistance } from '@mattduffy/calories'
 import { ramerDouglasPeucker } from '@mattduffy/calories/rdp.js'
 import { createAccessToken } from '../utils/accessTokens.js'
 import { _log, _error } from '../utils/logging.js'
-// import * as mongoClient from '../daos/impl/mongodb/mongo-client.js'
+import { buildTrailGeometry, osmKey } from '../utils/trailGeometry.js'
 import {
   findCachedTrailsGeoNear,
-  findCachedTrailsNearSphere,
   findTrailsQueryV1,
+  saveDiscoveredTrails,
 } from '../utils/osmDBQueries.js'
 import {
   addIpToSession,
@@ -155,22 +155,31 @@ const EPSILON = 3.0
 async function convertOsmToGeojson(t, token) {
   const log = osmLog.extend('convertOsmToGeojson')
   const err = osmError.extend('convertOsmToGeojson')
+  if (!Array.isArray(t.sequenced_coordinates) || t.sequenced_coordinates.length < 2) {
+    err(`osm relation ${t.relation_id} has too few coordinates, skipping.`)
+    return null
+  }
   const tmp = {
     geojson: structuredClone(geojsonTemplate),
-    distance_meters: t.distance_meters,
+    distance_meters: Number(t.distance_meters),
   }
   tmp.geojson._id = new ObjectId()
+  // Unique cache key, used to prevent duplicate trails in the discovered collection.
+  tmp.geojson.osm_key = osmKey('relation', t.relation_id)
   tmp.geojson.type = 'FeatureCollection'
   tmp.geojson.features[0].properties.version = GEOJSON_VERSION
   tmp.geojson.features[0].properties.osm.route_name = t.route_name
   tmp.geojson.features[0].properties.osm.relation_id = t.relation_id
+  tmp.geojson.features[0].properties.osm.relation_tags_type = t.relation_tags?.type ?? null
+  tmp.geojson.features[0].properties.osm.relation_tags_route = t.relation_tags?.route ?? null
+  tmp.geojson.features[0].properties.osm.relation_tags_source = t.relation_tags?.source ?? null
   tmp.geojson.features[0].properties.osm.relation_tags = t.relation_tags
   tmp.geojson.features[0].properties.meta.source = 'OpenStreetMaps'
   tmp.geojson.features[0].properties.dateCopiedFromOsm = Date.now()
   tmp.geojson.features[0].properties.name = t.route_name ?? 'Unnamed trail'
   const { lon, lat } = t.sequenced_coordinates[0]
-  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lon, 10))
-  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lat, 10))
+  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lon))
+  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lat))
   tmp.geojson.features[0].properties.highestElevation = undefined
   tmp.geojson.features[0].properties.lowestElevation = undefined
   tmp.geojson.features[0].properties.changeInElevation = undefined
@@ -181,14 +190,19 @@ async function convertOsmToGeojson(t, token) {
   }
   const len = t.sequenced_coordinates.length
   tmp.geojson.features[0].properties.endPosition = {
-    latitude: t.sequenced_coordinates[len - 2].lat,
-    longitude: t.sequenced_coordinates[len - 2].lon,
+    latitude: t.sequenced_coordinates[len - 1].lat,
+    longitude: t.sequenced_coordinates[len - 1].lon,
     accuracy: null,
   }
   tmp.geojson.features[0].geometry.type = 'LineString'
   // log('osm trail length:                         ', t.sequenced_coordinates.length)
   tmp.geojson.features[0].geometry.coordinates = ramerDouglasPeucker(t.sequenced_coordinates
     .map((c) => [c.lon, c.lat, null, null, null, null]), EPSILON)
+  // Clean 2-D copy of the line for the 2dsphere index used by findCachedTrailsGeoNear().
+  // Stripped from the response body before being sent to the client.
+  tmp.geojson.features[0].properties.trailGeometry = buildTrailGeometry(
+    tmp.geojson.features[0].geometry.coordinates,
+  )
   const calculatedDistance = calculateDistance(
     tmp.geojson.features[0].geometry.coordinates,
   )
@@ -209,6 +223,18 @@ async function convertOsmToGeojson(t, token) {
     err(e)
   }
   return tmp
+}
+
+/**
+ * Return a copy of a trail geojson doc without the 2dsphere index-only trailGeometry.
+ * @param {Object} geojson - Geojson trail doc.
+ * @return {Object} Shallow copy of the doc, minus features[0].properties.trailGeometry.
+ */
+function withoutTrailGeometry(geojson) {
+  const [feature, ...rest] = geojson.features
+  /* eslint-disable-next-line no-unused-vars */
+  const { trailGeometry, ...properties } = feature.properties
+  return { ...geojson, features: [{ ...feature, properties }, ...rest] }
 }
 
 const router = new Router()
@@ -235,7 +261,7 @@ router.put(
 )
 
 router.delete(
-  'discoverPut',
+  'discoverDelete',
   '/api/v1/osm/trails/:type/:lon/:lat/:radius{/:page}',
   async (ctx) => {
     ctx.status = 418
@@ -267,13 +293,15 @@ router.get(
         type = match.groups.type
       }
       let longitude
-      if (!/^[+-]?[\d]{1,3}.[\d]{1,}$/.test(ctx.params.lon)) {
+      if (!/^[+-]?[\d]{1,3}\.[\d]{1,}$/.test(ctx.params.lon)
+        || Math.abs(Number.parseFloat(ctx.params.lon)) > 180) {
         ctx.throw(400, 'Invalid longitude value.')
       } else {
         longitude = ctx.params.lon
       }
       let latitude
-      if (!/^[+-]?[\d]{1,3}.[\d]{1,}$/.test(ctx.params.lat)) {
+      if (!/^[+-]?[\d]{1,2}\.[\d]{1,}$/.test(ctx.params.lat)
+        || Math.abs(Number.parseFloat(ctx.params.lat)) > 90) {
         ctx.throw(400, 'Invalid latitude value.')
       } else {
         latitude = ctx.params.lat
@@ -326,65 +354,65 @@ router.get(
         latitude,
         type,
         radiusMeters,
-        page,
-        PAGE_LIMIT,
       }
-      let cached
-      const discovered = ctx.state.mongodb.client.db().collection('discovered')
+      const offset = (page - 1) * PAGE_LIMIT
       try {
-        // @TODO: When osm trails from previous queries for a location within a given
-        // search radius are cached in the local app database, they are queried first
-        // and their osm relation_id or way_id values are excluded from further osm sql
-        // queries.  Results from the app database cache are to be interleaved with the
-        // osm sql query results, while somehow maintaining the pagination steps.
-        // Approach A:
-        // Use an aggregation query to find any osm trails previously discovered
-        // and cached in app database. Benefit to this aggregation query is the
-        // calculated distance value from the user's current location, so the
-        // results can be interleaved with osm sql query results.
-        const cachedTrailsGeoNear = await findCachedTrailsGeoNear(queryParams)
-      } catch (e) {
-        err('$geoNear query failed to retrieve trails from mongodb discovered collection')
-        err(e)
-      }
-      try {
-        // Approach B:
-        // Use a regular geospatial indexed query to find any osm trails previously
-        // discovered and cached in the app database.  This query doesn't provide the
-        // calculated distance from user's current location, which is inconvenient. Results
-        // are sorted relative to each (nearest to farthest) from user's location, but how
-        // to interleave with osm sql query results?
-        const cachedTrailsNearSphere = await findCachedTrailsNearSphere(queryParams)
-      } catch (e) {
-        err('$nearSphere query failed to retrieve trails from mongodb discovered collection')
-        err(e)
-      }
-      try {
-        // @TODO: Exclude trails returned from mongodb app database.  Pass osm relation_id's in
-        // an array, or some other uniquely identifiable values, to findTrailsQueryV1() function.
-        // Dummy array for the moment.
-        const excludeArray = []
-        const trails = await findTrailsQueryV1(queryParams, excludeArray)
-        // @TODO: If osm sql query returns a list of trails, save them to the local app
-        // database (after the osm to geojson conversion has run) so they are more quickly
-        // accessible for later queries in the same general location radius.
-        //
-        // log('found hiking trails', trails)
-        const token = await createAccessToken('server_api')
-        if (trails.length > 0) {
-          body.osm.trails = await Promise.all(trails.map((t) => convertOsmToGeojson(t, token)))
-          const jsonDocs = body.osm.trails.map((doc) => doc.geojson)
-          log('jsonDocs')
-          jsonDocs.forEach((j) => log(j.features[0].properties.name))
-          const insertResults = await discovered.insertMany(jsonDocs)
-          log('jsonDocs insert results', insertResults)
-          body.osm.meta.pagination.totalTrails = trails[0].total_count
-          body.osm.meta.pagination.limit = PAGE_LIMIT
-          body.osm.meta.pagination.offset = ((page - 1) * 10)
-          body.osm.meta.pagination.currentPage = page
-          body.osm.meta.pagination.totalPages = Math.ceil(trails[0].total_count / PAGE_LIMIT)
-          body.osm.meta.request_duration_milliseconds = Date.now() - ctx.startTime
+        // 1. All previously discovered trails cached in mongodb within the search radius,
+        //    sorted nearest to farthest, with a calculated distance_meters value.
+        const cachedDocs = await findCachedTrailsGeoNear(queryParams)
+        const cachedTrails = cachedDocs.map(({ distance_meters: meters, ...geojson }) => ({
+          geojson,
+          distance_meters: meters,
+          fromCache: true,
+        }))
+        // 2. Query the osm db, excluding the cached trails.  Because cached trails are
+        //    excluded, osm offsets no longer line up with the merged result set, so fetch
+        //    the first page * PAGE_LIMIT osm trails; the merged top-N is guaranteed to be
+        //    contained in (all cached) + (top-N osm).
+        const excludeRelationIds = cachedDocs
+          .map((d) => d.features[0].properties.osm?.relation_id)
+          .filter((id) => id !== null && id !== undefined)
+          .map(String)
+        const osmRows = await findTrailsQueryV1(
+          { ...queryParams, limit: page * PAGE_LIMIT, offset: 0 },
+          excludeRelationIds,
+        )
+        const osmTotal = Number(osmRows[0]?.total_count ?? 0)
+        let osmTrails = []
+        if (osmRows.length > 0) {
+          const token = await createAccessToken('server_api')
+          osmTrails = (await Promise.all(osmRows.map((t) => convertOsmToGeojson(t, token))))
+            .filter(Boolean)
+          // 3. Cache the newly discovered trails, skipping any already saved.
+          try {
+            await saveDiscoveredTrails(osmTrails.map((t) => t.geojson))
+          } catch (e) {
+            err('failed to save osm trails to mongodb discovered collection')
+            err(e)
+          }
+          osmTrails = osmTrails.map((t) => ({
+            ...t,
+            geojson: withoutTrailGeometry(t.geojson),
+            fromCache: false,
+          }))
         }
+        // 4. Coalesce, order nearest to farthest, and paginate.
+        const pageTrails = [...cachedTrails, ...osmTrails]
+          .sort((a, b) => a.distance_meters - b.distance_meters)
+          .slice(offset, offset + PAGE_LIMIT)
+        const totalTrails = cachedTrails.length + osmTotal
+        log(`cached: ${cachedTrails.length}, osm: ${osmTotal}, page: ${pageTrails.length}`)
+        body.osm.trails = pageTrails.map((t) => ({
+          geojson: t.geojson,
+          distance_meters: t.distance_meters,
+        }))
+        body.osm.meta.cached = pageTrails.some((t) => t.fromCache)
+        body.osm.meta.pagination.totalTrails = totalTrails
+        body.osm.meta.pagination.limit = PAGE_LIMIT
+        body.osm.meta.pagination.offset = offset
+        body.osm.meta.pagination.currentPage = page
+        body.osm.meta.pagination.totalPages = Math.ceil(totalTrails / PAGE_LIMIT)
+        body.osm.meta.request_duration_milliseconds = Date.now() - ctx.startTime
       } catch (e) {
         err(e)
         body = { status: 'query failed', csrfToken: newCsrfToken, msg: e.toString() }
