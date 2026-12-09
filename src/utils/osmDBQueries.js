@@ -1,96 +1,96 @@
 /**
- * @summary SQL statements for openstreetmap queries.
+ * @summary Database queries for openstreetmap trail discovery.
  * @module @mattduffy/koa-stub
  * @author Matthew Duffy <mattduffy@gmail.com>
- * @description  SQL statements for openstreetmap query.
- * @file src/utils/osmSqlQueries.js
+ * @description Mongodb (cached trails) and postgres (osm db) queries for trail discovery.
+ * @file src/utils/osmDBQueries.js
  */
 
 import * as mongoClient from '../daos/impl/mongodb/mongo-client.js'
 import { sql } from '../daos/impl/postgres/postgres-client.js'
+import { _log, _error } from './logging.js'
 
-// console.log(mongoClient.db())
+const queryLog = _log.extend('walk:osmDBQueries')
+const queryError = _error.extend('walk:osmDBQueries')
 
-async function findCachedTrailsNearSphere({
-  longitude,
-  latitude,
-  radiusMeters,
-  page,
-  PAGE_LIMIT,
-}) {
-  try {
-    const nearSphere = {
-      'features.0.properties.location': {
-        $nearSphere: {
-          $geometry: {
-            type: 'Point',
-            coordinates: [
-              Number.parseFloat(longitude, 10),
-              Number.parseFloat(latitude, 10),
-            ],
-          },
-          $maxDistance: radiusMeters,
+const DISCOVERED = 'discovered'
+// 2dsphere indexed field holding a clean 2-D copy of the trail line.  Querying the line,
+// not just its start point, matches how the osm sql query measures distance (nearest
+// segment of the trail to the search point).
+const TRAIL_GEOMETRY_KEY = 'features.0.properties.trailGeometry'
+
+function discoveredCollection() {
+  return mongoClient.client.db().collection(DISCOVERED)
+}
+
+/**
+ * Find all previously discovered (cached) trails with any part of the trail within
+ * radiusMeters of the search point, sorted nearest to farthest.  Not paginated; the full
+ * set is needed to exclude these trails from the osm sql query and to merge results.
+ * @param {Object} o - Query parameters.
+ * @param {String|Number} o.longitude - Search point longitude.
+ * @param {String|Number} o.latitude - Search point latitude.
+ * @param {Number} o.radiusMeters - Search radius in meters.
+ * @return {Object[]} Cached geojson trail docs with a distance_meters property.
+ */
+async function findCachedTrailsGeoNear({ longitude, latitude, radiusMeters }) {
+  const log = queryLog.extend('findCachedTrailsGeoNear')
+  const err = queryError.extend('findCachedTrailsGeoNear')
+  const geoNear = [
+    {
+      $geoNear: {
+        near: {
+          type: 'Point',
+          coordinates: [Number.parseFloat(longitude), Number.parseFloat(latitude)],
         },
+        key: TRAIL_GEOMETRY_KEY,
+        distanceField: 'distance_meters',
+        maxDistance: radiusMeters,
+        spherical: true,
+      },
+    },
+    { $project: { 'features.properties.trailGeometry': 0 } },
+  ]
+  try {
+    const cached = await discoveredCollection().aggregate(geoNear).toArray()
+    log(`found ${cached.length} cached trails`)
+    cached.forEach((t) => log(t.features[0].properties.name, t.distance_meters))
+    return cached
+  } catch (e) {
+    err('MongoDB cached trails $geoNear query failed.')
+    err(e)
+    return []
+  }
+}
+
+/**
+ * Save newly discovered osm trails, skipping any already cached (matched on osm_key).
+ * @param {Object[]} docs - Geojson trail docs, each with a unique osm_key property.
+ * @return {Object|null} The mongodb BulkWriteResult, or null if nothing to save.
+ */
+async function saveDiscoveredTrails(docs = []) {
+  const log = queryLog.extend('saveDiscoveredTrails')
+  if (docs.length < 1) return null
+  const ops = docs.map((doc) => {
+    const { osm_key: key, ...rest } = doc
+    return {
+      updateOne: {
+        filter: { osm_key: key },
+        update: { $setOnInsert: rest },
+        upsert: true,
       },
     }
-    console.log('$nearSphere query')
-    console.dir(nearSphere, { depth: null })
-    const discovered = mongoClient.client.db().collection('discovered')
-    const cached = await discovered.find(nearSphere)
-      // .sort() // automatically sorted nearest / farthest from location
-      .skip((page - 1) * PAGE_LIMIT)
-      .limit(PAGE_LIMIT)
-      .toArray()
-    cached.forEach((t) => console.log(t.features[0].properties.name))
-    return cached
-  } catch (e) {
-    console.log('MongoDB cached trails $nearSphere query failed.')
-    console.log(e)
-    return false
-  }
+  })
+  const result = await discoveredCollection().bulkWrite(ops, { ordered: false })
+  log(`upserted: ${result.upsertedCount}, already cached: ${result.matchedCount}`)
+  return result
 }
 
-async function findCachedTrailsGeoNear({
-  longitude,
-  latitude,
-  radiusMeters,
-  page,
-  PAGE_LIMIT,
-}) {
-  try {
-    const geoNear = [
-      {
-        $geoNear: {
-          near: {
-            type: 'Point',
-            coordinates: [
-              Number.parseFloat(longitude, 10),
-              Number.parseFloat(latitude, 10),
-            ],
-          },
-          distanceField: 'distance_meters',
-          maxDistance: radiusMeters,
-          // query: {},
-          spherical: true,
-        },
-      },
-      { $skip: (page - 1) * PAGE_LIMIT },
-      { $limit: PAGE_LIMIT },
-    ]
-    console.dir(geoNear, { depth: null })
-    const discovered = mongoClient.client.db().collection('discovered')
-    const cursor = await discovered.aggregate(geoNear)
-    const cached = await cursor.toArray()
-    cached.forEach((t) => console.log(t.features[0].properties.name, t.distance_meters))
-    return cached
-  } catch (e) {
-    console.log('MongoDB cached trails query failed.')
-    console.log(e)
-    return false
-  }
-}
-
-function findTrailQueryV2({
+/**
+ * Work in progress, not yet used.  Find trails from planet_osm_rels and planet_osm_ways.
+ * @TODO: drop source_priority ordering, apply excluded ids per source table, true meters.
+ */
+function findTrailsQueryV2({
   longitude,
   latitude,
   type,
@@ -98,7 +98,7 @@ function findTrailQueryV2({
   page,
   PAGE_LIMIT,
 }, excludeArray) {
-  console.log(excludeArray)
+  queryLog.extend('findTrailsQueryV2')(excludeArray)
   return sql`WITH search_point AS (
     SELECT ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857) AS geom
     ),
@@ -124,7 +124,7 @@ function findTrailQueryV2({
         CROSS JOIN search_point sp
         JOIN LATERAL unnest(planet_osm_member_ids(r.members, 'W')) AS way_id ON true
         JOIN nearby_lines nl ON nl.osm_id = way_id
-        WHERE 
+        WHERE
             r.tags->>'route' = ${type}
             OR COALESCE(r.tags->>'route', '') ~ 'hiking|walking|foot'
         GROUP BY r.id, r.tags
@@ -226,10 +226,23 @@ function findTrailQueryV2({
 }
 
 /**
- * Build the parameterized query to find trails near a point.  Returns a postgres.js
- * PendingQuery (not a string), so every ${} value is sent as a bound parameter.
+ * Build the parameterized query to find trail relations near a point.  Returns a
+ * postgres.js PendingQuery (not a string), so every ${} value is sent as a bound parameter.
  * The query is executed when the returned value is awaited.
+ *
+ * The osm geometries are stored in EPSG:3857 (Web Mercator), whose units are not true
+ * meters (1 meter is ~1/cos(latitude) mercator units).  The index-friendly ST_DWithin
+ * prefilter scales the radius accordingly, then distance is computed on the geography
+ * type (true meters) and filtered to exactly radiusMeters, matching the mongodb $geoNear
+ * query on cached trails.
  * @param {Object} o - Query parameters.
+ * @param {String|Number} o.longitude - Search point longitude.
+ * @param {String|Number} o.latitude - Search point latitude.
+ * @param {String} o.type - Route type, e.g. hiking.
+ * @param {Number} o.radiusMeters - Search radius in meters.
+ * @param {Number} o.limit - Max number of rows to return.
+ * @param {Number} [o.offset=0] - Number of rows to skip.
+ * @param {String[]} [excludeRelationIds=[]] - Relation ids to exclude (already cached).
  * @return {PendingQuery} Lazy postgres.js query object.
  */
 function findTrailsQueryV1({
@@ -237,42 +250,51 @@ function findTrailsQueryV1({
   latitude,
   type,
   radiusMeters,
-  page,
-  PAGE_LIMIT,
-}, excludeArray) {
-  console.log(excludeArray)
+  limit,
+  offset = 0,
+}, excludeRelationIds = []) {
+  queryLog.extend('findTrailsQueryV1')('excluding relation ids', excludeRelationIds)
   return sql`
     WITH nearby_ways AS (
-          SELECT osm_id, way 
+          SELECT osm_id, way
           FROM planet_osm_line
           WHERE ST_DWithin(
-              way, 
-              ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857), 
-              ${radiusMeters}
+              way,
+              ST_Transform(
+                ST_SetSRID(ST_MakePoint(${longitude}::float8, ${latitude}::float8), 4326),
+                3857
+              ),
+              ${radiusMeters}::float8 / cos(radians(${latitude}::float8))
           )
           UNION ALL
-          SELECT osm_id, way 
+          SELECT osm_id, way
           FROM planet_osm_roads
           WHERE ST_DWithin(
-              way, 
-              ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857), 
-              ${radiusMeters} 
+              way,
+              ST_Transform(
+                ST_SetSRID(ST_MakePoint(${longitude}::float8, ${latitude}::float8), 4326),
+                3857
+              ),
+              ${radiusMeters}::float8 / cos(radians(${latitude}::float8))
           )
       ),
       matched_relations AS (
-          SELECT 
+          SELECT
               r.id AS relation_id,
               r.tags->>'name' AS route_name,
               r.tags AS relation_tags,
               MIN(ST_Distance(
-                  nw.way,
-                  ST_Transform(ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326), 3857)
+                  ST_Transform(nw.way, 4326)::geography,
+                  ST_SetSRID(
+                    ST_MakePoint(${longitude}::float8, ${latitude}::float8),
+                    4326
+                  )::geography
               )) AS distance_meters
-          FROM 
+          FROM
               planet_osm_rels r --
           JOIN LATERAL unnest(planet_osm_member_ids(r.members, 'W')) AS way_id ON true
           JOIN nearby_ways nw ON nw.osm_id = way_id
-          WHERE 
+          WHERE
               (
                 r.tags->>'route' = ${type}
                 OR r.tags->>'route' = 'foot'
@@ -280,28 +302,32 @@ function findTrailsQueryV1({
                 OR r.tags->>'highway' = 'path'       -- add tag check for highway=path
                 OR r.tags->>'highway' = 'footway'    -- add tag check for highway=footway
               )
-          GROUP BY 
+              -- exclude trails already cached in the app's mongodb discovered collection
+              AND r.id <> ALL(${excludeRelationIds}::int8[])
+          GROUP BY
               r.id, r.tags
       ),
       paginated AS (
-          SELECT 
+          SELECT
               relation_id,
               route_name,
               relation_tags,
               distance_meters,
               COUNT(*) OVER() AS total_count
-          FROM 
+          FROM
               matched_relations
-          ORDER BY 
-              distance_meters ASC
-          LIMIT ${PAGE_LIMIT}
-          OFFSET ( (${page} - 1) * ${PAGE_LIMIT} )
+          WHERE
+              distance_meters <= ${radiusMeters}::float8
+          ORDER BY
+              distance_meters ASC, relation_id ASC
+          LIMIT ${limit}
+          OFFSET ${offset}
       )
-      SELECT 
+      SELECT
           p.relation_id,
           p.route_name,
           p.relation_tags,
-          ROUND(p.distance_meters::numeric, 2) AS distance_meters,
+          ROUND(p.distance_meters::numeric, 2)::float8 AS distance_meters,
           p.total_count,
           -- Replaces node IDs with a sequential JSONB array of {lon, lat} coordinate objects
           (
@@ -320,15 +346,16 @@ function findTrailsQueryV1({
               JOIN planet_osm_nodes n ON n.id = node_id
               WHERE r2.id = p.relation_id AND elem->>'type' = 'W'
           ) AS sequenced_coordinates
-      FROM 
+      FROM
           paginated p
-      ORDER BY 
-          p.distance_meters ASC;`
+      ORDER BY
+          p.distance_meters ASC, p.relation_id ASC;`
 }
 
 export {
+  TRAIL_GEOMETRY_KEY,
   findCachedTrailsGeoNear,
-  findCachedTrailsNearSphere,
   findTrailsQueryV1,
-  findTrailQueryV2,
+  findTrailsQueryV2,
+  saveDiscoveredTrails,
 }
