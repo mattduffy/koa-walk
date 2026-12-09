@@ -345,8 +345,10 @@ async function exportAs(credentials) {
   /* eslint-disable no-use-before-define */
   if (format === 'kml') {
     if (walk.features[0].properties?.timestamps) {
+      console.log('exporting kmlTrack')
       kml = kmlTrack(walk)
     } else {
+      console.log('exporting kmlLineString')
       kml = kmlLineString(walk)
     }
     console.log('kml', kml)
@@ -383,8 +385,8 @@ function gpxTrack(walk) {
   const shortDate = new Date(walk.features[0].properties.date)
     .toLocaleString('en-US', { year: 'numeric', month: '2-digit', day: 'numeric' })
   console.log('shortDate', shortDate)
-  const last = walk.features[0].geometry.coordinates.length - 1
-  console.log('last', last)
+  // const last = walk.features[0].geometry.coordinates.length - 1
+  // console.log('last', last)
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx xmlns="http://www.topografix.com/GPX/1/1"
 version="1.1"
@@ -430,15 +432,14 @@ xsi:schemaLocation="`
      </desc>
      <type>Walk</type>
      <trkseg>
-       ${walk.features[0].geometry.coordinates.map((w, i) => {
-    console.log()
-    return `<trkpt lat="${w[1]}" lon="${w[0]}">`
-      + `<ele>${w[3]}</ele>`
-      + `<time>${new Date(
-        walk.features[0].properties.timestamps[i],
-      ).toISOString()}</time>`
-      + '<fix>3d</fix>'
-    + '</trkpt>'
+       ${walk.features[0].geometry.coordinates.map((segment) => { // eslint-disable-line
+         return segment.map((c) => { // eslint-disable-line
+    return `<trkpt lat="${c[1]}" lon="${c[0]}">
+      <ele>${c[3]}</ele>
+      <time>${new Date(c[6]).toISOString()}</time>
+      <fix>3d</fix>
+    </trkpt>`
+         }).join('\n')
   }).join('\n')}
      </trkseg>
   </trk>
@@ -452,7 +453,7 @@ function kmlTrack(walk) {
     .toLocaleString('en-US', fmt)
   const shortDate = new Date(walk.features[0].properties.date)
     .toLocaleString('en-US', { year: 'numeric', month: '2-digit', day: 'numeric' })
-  const last = walk.features[0].geometry.coordinates.length - 1
+  // const last = walk.features[0].geometry.coordinates.length - 1
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"
   xmlns:gx="http://www.google.com/kml/ext/2.2"
@@ -480,8 +481,8 @@ function kmlTrack(walk) {
         <begin>${new Date(walk.features[0].properties.startTime).toISOString()}</begin>
         <end>${new Date(walk.features[0].properties.endTime).toISOString()}</end>
       </gx:TimeSpan>
-      <longitude>${walk.features[0].geometry.coordinates[0][0]}</longitude>
-      <latitude>${walk.features[0].geometry.coordinates[0][1]}</latitude>
+      <longitude>${walk.features[0].properties.startPosition.longitude}</longitude>
+      <latitude>${walk.features[0].properties.startPosition.latitude}</latitude>
       <range>1300.000000</range> 
     </LookAt> 
     <Style id="check-hide-children">
@@ -518,15 +519,16 @@ function kmlTrack(walk) {
     .toISOString().slice(11, 19)}</p>
         <p>
           Start location:<br>
-          longitude ${walk.features[0].geometry.coordinates[0][0]}<br>
-          latitude  ${walk.features[0].geometry.coordinates[0][1]}
+          longitude ${walk.features[0].properties.startPosition.longitude}<br>
+          latitude  ${walk.features[0].properties.startPosition.latitude}
         </p>
         ]]>
       </description>
       <Point>
         <coordinates>
-          ${walk.features[0].geometry.coordinates[0][0]},
-          ${walk.features[0].geometry.coordinates[0][1]},0
+          ${walk.features[0].properties.startPosition.longitude},
+          ${walk.features[0].properties.startPosition.latitude},
+          ${walk.features[0].properties.startPosition.altitude}
         </coordinates>
       </Point>
     </Placemark>
@@ -546,15 +548,15 @@ function kmlTrack(walk) {
     .toISOString().slice(11, 19)}</p>
         <p>
           Finish location: <br>
-          longitude ${walk.features[0].geometry.coordinates[last][0]}<br>
-          latitude  ${walk.features[0].geometry.coordinates[last][1]}
+          longitude ${walk.features[0].properties.endPosition.longitude}<br>
+          latitude  ${walk.features[0].properties.endPosition.latitude}
         </p>]]>
       </description>
       <Point>
         <coordinates>
-          ${walk.features[0].geometry.coordinates[last][0]},
-          ${walk.features[0].geometry.coordinates[last][1]},
-          0
+          ${walk.features[0].properties.endPosition.longitude},
+          ${walk.features[0].properties.endPosition.latitude},
+          ${walk.features[0].properties.endPosition.altitude}
         </coordinates>
       </Point>
     </Placemark>
@@ -570,20 +572,19 @@ function kmlTrack(walk) {
       <p>Distance ${walk.features[0].properties.distance.toFixed(1)} meters</p>]]>
     </description>
     <gx:Track id="theWalk">
+        <gx:interpolate>1</gx:interpolate>
+        <tessellate>1</tessellate>
         <altitudeMode>clampToGround</altitudeMode>
-        ${walk.features[0].properties.timestamps.map((t) => {
-    console.log()
-    // eslint-disable-next-line
-    return '<when>' + new Date(t).toISOString() + '</when>'
-  }).join('\n')}
-        ${walk.features[0].geometry.coordinates.map((w) => {
-    console.log()
-    return '<gx:coord>' // eslint-disable-line
-    + w[0] + ' '
-    + w[1] + ' '
-    + '0'
-    + '</gx:coord>'
-  }).join('\n')}
+        ${walk.features[0].geometry.coordinates.map((segment) => { // eslint-disable-line
+          return segment.map((t) => { // eslint-disable-line
+    return `<when>${new Date(t[5]).toISOString()}</when>`
+          }).join('\n')
+        }).join('\n')}
+        ${walk.features[0].geometry.coordinates.map((segment) => { // eslint-disable-line
+          return segment.map((w) => { // eslint-disable-line
+    return `<gx:coord>${w[0]} ${w[1]} ${w[3]}</gx:coord>`
+          }).join('\n')
+        }).join('\n')}
       </gx:Track> 
     </Placemark>
   </Document>
@@ -593,12 +594,14 @@ function kmlTrack(walk) {
 
 function kmlLineString(walk) {
   console.log('kmlLineString(walk)', walk)
+  // const coords = walk.features[0].geometry.coordinates
+  const coords = walk.features[0].geometry.coordinates
   const fmt = { year: 'numeric', month: 'short', day: 'numeric' }
   const niceDate = new Date(walk.features[0].properties.date)
     .toLocaleString('en-US', fmt)
   const shortDate = new Date(walk.features[0].properties.date)
     .toLocaleString('en-US', { year: 'numeric', month: '2-digit', day: 'numeric' })
-  const last = walk.features[0].geometry.coordinates.length - 1
+  // const last = walk.features[0].geometry.coordinates.length - 1
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"
   xmlns:gx="http://www.google.com/kml/ext/2.2"
@@ -627,7 +630,7 @@ function kmlLineString(walk) {
     <Style id="ylw-pushpin">
       <IconStyle id="myylwpushpin">
         <Icon>
-          <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+          <href>http://maps.google.com/mapfiles/kml/pushin/ylw-pushpin.png</href>
           <scale>1.0</scale>
         </Icon>
       </IconStyle>
@@ -644,23 +647,26 @@ function kmlLineString(walk) {
         <p>Distance ${walk.features[0].properties.distance.toFixed(1)} meters</p>]]>
       </description>
       <LookAt>
-        <longitude>${walk.features[0].geometry.coordinates[0][0]}</longitude>
-        <latitude>${walk.features[0].geometry.coordinates[0][1]}</latitude>
-        <altitude>100</altitude>
-        <heading>0</heading>
+        <longitude>${walk.features[0].properties.startPosition.longitude}</longitude>
+        <latitude>${walk.features[0].properties.startPosition.latitude}</latitude>
+        <heading>${walk.features[0].properties.startPosition.heading}</heading>
+        <altitude>${walk.features[0].properties.startPosition.altitude}</altitude>
         <tilt>0</tilt>
-        <range>1000.</range>
+        <range>1000</range>
       </LookAt>
-      <LineString>
-        <tessellate>1</tessellate>
-        <coordinates>
-          ${walk.features[0].geometry.coordinates.map((c) => {
-    console.log()
-    // eslint-disable-next-line
-    return c[0] + ',' + c[1] + ',0'
-  }).join('\n')}
-        </coordinates>
-      </LineString>
+      <MultiGeometry>
+        <LineString>
+          <tessellate>1</tessellate>
+          <altitudeMode>clampToGround</altitudeMode>
+          <coordinates>
+            ${coords.map((segment) => { // eslint-disable-line
+              return segment.map((c) => { // eslint-disable-line
+                return `${c[0]},${c[1]},${c[3]} `
+              }).join('\n')
+            }).join('\n')}
+          </coordinates>
+        </LineString>
+      </MultiGeometry>
     </Placemark>
     <Placemark>
       <name>Start</name>
@@ -669,8 +675,9 @@ function kmlLineString(walk) {
     .toISOString().slice(11, 19)}</p>
         <p>
           Start location:<br>
-          longitude ${walk.features[0].geometry.coordinates[0][0]}<br>
-          latitude  ${walk.features[0].geometry.coordinates[0][1]}
+          longitude ${walk.features[0].properties.startPosition.longitude}<br>
+          latitude  ${walk.features[0].properties.startPosition.latitude}<br>
+          altitude  ${walk.features[0].properties.startPosition.altitude}
         </p>
         ]]>
       </description>
@@ -684,11 +691,22 @@ function kmlLineString(walk) {
       </Style>
       <Point>
         <coordinates>
-          ${walk.features[0].geometry.coordinates[0][0]},
-          ${walk.features[0].geometry.coordinates[0][1]},
-          0
+          ${walk.features[0].properties.startPosition.longitude},
+          ${walk.features[0].properties.startPosition.latitude},
+          ${walk.features[0].properties.startPosition.altitude},
         </coordinates>
       </Point>
+    </Placemark>
+    <Placemark>
+      <MultiGeometry>
+        <LineString>
+          <tessellate>1</tessellate>
+          <altitudeMode>clampToGround</altitudeMode>
+          <coordinates>
+            ${coords.map((c) => `${c[0]}, ${c[1]}, ${c[2]}`).join('\n')}
+          </coordinates>
+        </LineString>
+      </MultiGeometry>
     </Placemark>
     <Placemark>
       <name>Finish</name>
@@ -697,8 +715,9 @@ function kmlLineString(walk) {
     .toISOString().slice(11, 19)}</p>
         <p>
           Finish location: <br>
-          longitude ${walk.features[0].geometry.coordinates[last][0]}<br>
-          latitude  ${walk.features[0].geometry.coordinates[last][1]}
+          longitude ${walk.features[0].properties.endPosition.longitude}<br>
+          latitude  ${walk.features[0].properties.endPosition.latitude}<br>
+          altitude  ${walk.features[0].properties.endPosition.altitude}
         </p>
         ]]></description>
       <Style id="ylw-pushpin">
@@ -711,9 +730,9 @@ function kmlLineString(walk) {
       </Style>
       <Point>
         <coordinates>
-          ${walk.features[0].geometry.coordinates[last][0]},
-          ${walk.features[0].geometry.coordinates[last][1]},
-          0
+          ${walk.features[0].properties.endPosition.longitude},
+          ${walk.features[0].properties.endPosition.latitude},
+          ${walk.features[0].properties.endPosition.altitude},
         </coordinates>
       </Point>
     </Placemark>
