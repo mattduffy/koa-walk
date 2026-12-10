@@ -11,6 +11,7 @@
 
 import * as mongoClient from '../../daos/impl/mongodb/mongo-client.js'
 import { buildTrailGeometry, osmKey } from '../trailGeometry.js'
+import { toMultiLineCoords } from '../../../public/j/geometry.js'
 import { TRAIL_GEOMETRY_KEY } from '../osmDBQueries.js'
 import { _log, _error } from '../logging.js'
 
@@ -61,7 +62,7 @@ async function migrate() {
     const $set = {}
     if (!doc.osm_key) $set.osm_key = key
     if (!doc.features[0].properties.trailGeometry) {
-      const geometry = buildTrailGeometry(doc.features[0].geometry?.coordinates)
+      const geometry = buildTrailGeometry(toMultiLineCoords(doc.features[0].geometry))
       if (geometry) {
         $set[TRAIL_GEOMETRY_KEY] = geometry
       } else {
