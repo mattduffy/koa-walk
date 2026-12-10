@@ -579,13 +579,9 @@ class State extends Subject {
             apple: this.state.apple,
           },
           geometry: {
-            type: 'MulitLineString',
-            coodinates: [coords],
+            type: 'MultiLineString',
+            coordinates: [coords],
           },
-          // geometry: {
-          //   type: 'LineString',
-          //   coordinates: coords,
-          // },
         },
       ],
     }
