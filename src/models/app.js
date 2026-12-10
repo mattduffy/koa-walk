@@ -100,7 +100,7 @@ class App {
 
   static async collectionVersion(db, siteName, col) {
     const log = appLog.extend(`:getSchemaVersion(${col})`)
-    const error = appLog.extend(`:getSchemaVersion(${col})`)
+    const error = appError.extend(`:getSchemaVersion(${col})`)
     const collectionName = `${col}Schema`
     let version = null
     try {
@@ -114,23 +114,24 @@ class App {
     } catch (e) {
       error(`Failed to get schema version for collection: ${col}`)
     }
-    return version[collectionName] ?? null
+    return version?.[collectionName] ?? null
   }
 
   static async updateCollectionVersion(db, siteName, col, ver) {
     const log = appLog.extend(`:updateCollectionVersion(${col}, ${ver})`)
-    const error = appLog.extend(`:updateCollectionVersion(${col}, ${ver})`)
+    const error = appError.extend(`:updateCollectionVersion(${col}, ${ver})`)
     let result
     try {
       const query = { name: siteName }
       const update = { $set: { } }
-      update.set[`${col}Schema`] = ver
+      update.$set[`${col}Schema`] = ver
       result = await db.updateOne(query, update)
       log('collection schema version', col, ver)
     } catch (e) {
       error(`Failed to update schema version: ${ver}, for collection: ${col}`)
+      error(e)
     }
-    return result.matchedCount
+    return result?.matchedCount ?? 0
   }
 
   async keys() {
