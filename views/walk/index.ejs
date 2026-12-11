@@ -1473,22 +1473,27 @@
       window.mapkit.importGeoJSON(trail.geojson, {
         itemForFeature: (overlay, geo) => {
           // log('importGeoJSON.itemForFeature(overlay, geo)', overlay, geo)
-          overlay.data = {
-            type: 'trail',
-            name: geo.properties.name,
-            id: geo._id,
-            source: 'osm',
-          }
-          overlay.style = new window.mapkit.Style({
+          const style = new window.mapkit.Style({
             lineWidth: 5,
             lineJoin: 'round',
             lineDash: [],
             strokeColor: 'royalblue',
           })
+          // A MultiLineString feature arrives as an ItemCollection of PolylineOverlays.
+          const items = overlay.getFlattenedItemList?.() ?? [overlay]
+          items.forEach((item) => {
+            item.data = {
+              type: 'trail',
+              name: geo.properties.name,
+              id: geo._id,
+              source: 'osm',
+            }
+            item.style = style
+          })
           return overlay
         },
         geoJSONDidComplete: (overlays) => {
-          window._map.showItems(overlays)
+          window._map.showItems(overlays.getFlattenedItemList?.() ?? overlays)
         },
       })
       const startAnnotation = new window.mapkit.MarkerAnnotation(
@@ -2336,21 +2341,26 @@
         window.mapkit.importGeoJSON(e.walk, {
           itemForFeature: (overlay, geo) => {
             log(geo)
-            overlay.data = {
-              type: 'walk',
-              name: geo.properties.name,
-              id: _id,
-            }
-            overlay.style = new window.mapkit.Style({
+            const style = new window.mapkit.Style({
               lineWidth: 5,
               lineJoin: "round",
               lineDash: [],
               strokeColor: "royalblue"
             })
+            // A MultiLineString feature arrives as an ItemCollection of PolylineOverlays.
+            const items = overlay.getFlattenedItemList?.() ?? [overlay]
+            items.forEach((item) => {
+              item.data = {
+                type: 'walk',
+                name: geo.properties.name,
+                id: _id,
+              }
+              item.style = style
+            })
             return overlay
           },
           geoJSONDidComplete: (overlays) => {
-            window._map.showItems(overlays)
+            window._map.showItems(overlays.getFlattenedItemList?.() ?? overlays)
           },
         })
         const startAnnotation = new window.mapkit.MarkerAnnotation(
