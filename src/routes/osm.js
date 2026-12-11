@@ -13,7 +13,8 @@ import { pointDistance } from '@mattduffy/calories'
 import { ramerDouglasPeucker } from '@mattduffy/calories/rdp.js'
 import { createAccessToken } from '../utils/accessTokens.js'
 import { _log, _error } from '../utils/logging.js'
-import { buildTrailGeometry, osmKey } from '../utils/trailGeometry.js'
+import { App } from '../models/app.js'
+import { buildTrailGeometry, chainMemberWays, osmKey } from '../utils/trailGeometry.js'
 import {
   findCachedTrailsGeoNear,
   findTrailsQueryV1,
@@ -35,7 +36,6 @@ function sanitize(param) {
   return param
 }
 
-const GEOJSON_VERSION = 0.2
 const PAGE_LIMIT = 8
 
 const geojsonTemplate = {
@@ -46,7 +46,7 @@ const geojsonTemplate = {
       type: 'Feature',
       properties: {
         id: null,
-        version: 0.2,
+        version: null,
         osm: {
           route_name: null,
           relation_id: null,
@@ -87,7 +87,7 @@ const geojsonTemplate = {
         },
       },
       geometry: {
-        type: 'LineString',
+        type: 'MultiLineString',
         coordinates: [],
       },
     },
@@ -152,13 +152,42 @@ async function mapkitReverseGeocode(coord, token) {
 }
 
 const EPSILON = 3.0
-async function convertOsmToGeojson(t, token) {
+
+/**
+ * Simplify each segment with RDP.  Segments with fewer than 2 positions can't be
+ * simplified (or drawn) and are dropped.
+ * @param {Array[][]} segments - Segments of [lon, lat] positions.
+ * @return {Array[][]} Simplified segments of [lon, lat, null, null, null, null] positions.
+ */
+function simplifySegments(segments) {
+  return segments
+    .filter((segment) => segment.length >= 2)
+    .map((segment) => ramerDouglasPeucker(
+      segment.map(([lon, lat]) => [lon, lat, null, null, null, null]),
+      EPSILON,
+    ))
+}
+
+/**
+ * Convert an osm route relation (findTrailsQueryV1() row) into a cached trail geojson doc,
+ * with MultiLineString geometry built by chaining the relation's member ways.
+ * @param {Object} t - Query result row.
+ * @param {String} token - Mapkit server api access token.
+ * @param {Number} version - Trail geojson schema version (app.trailSchema).
+ * @return {Object|null} { geojson, distance_meters }, or null if the trail has no line.
+ */
+async function convertOsmToGeojson(t, token, version) {
   const log = osmLog.extend('convertOsmToGeojson')
   const err = osmError.extend('convertOsmToGeojson')
-  if (!Array.isArray(t.sequenced_coordinates) || t.sequenced_coordinates.length < 2) {
+  const segments = simplifySegments(chainMemberWays(t.member_ways ?? []))
+  if (segments.length < 1) {
     err(`osm relation ${t.relation_id} has too few coordinates, skipping.`)
     return null
   }
+  log(`relation ${t.relation_id}: ${t.member_ways.length} ways -> ${segments.length} segments`)
+  const [firstLon, firstLat] = segments[0][0]
+  const lastSegment = segments[segments.length - 1]
+  const [lastLon, lastLat] = lastSegment[lastSegment.length - 1]
   const tmp = {
     geojson: structuredClone(geojsonTemplate),
     distance_meters: Number(t.distance_meters),
@@ -167,7 +196,7 @@ async function convertOsmToGeojson(t, token) {
   // Unique cache key, used to prevent duplicate trails in the discovered collection.
   tmp.geojson.osm_key = osmKey('relation', t.relation_id)
   tmp.geojson.type = 'FeatureCollection'
-  tmp.geojson.features[0].properties.version = GEOJSON_VERSION
+  tmp.geojson.features[0].properties.version = version
   tmp.geojson.features[0].properties.osm.route_name = t.route_name
   tmp.geojson.features[0].properties.osm.relation_id = t.relation_id
   tmp.geojson.features[0].properties.osm.relation_tags_type = t.relation_tags?.type ?? null
@@ -177,42 +206,30 @@ async function convertOsmToGeojson(t, token) {
   tmp.geojson.features[0].properties.meta.source = 'OpenStreetMaps'
   tmp.geojson.features[0].properties.dateCopiedFromOsm = Date.now()
   tmp.geojson.features[0].properties.name = t.route_name ?? 'Unnamed trail'
-  const { lon, lat } = t.sequenced_coordinates[0]
-  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lon))
-  tmp.geojson.features[0].properties.location.coordinates.push(Number.parseFloat(lat))
+  tmp.geojson.features[0].properties.location.coordinates = [firstLon, firstLat]
   tmp.geojson.features[0].properties.highestElevation = undefined
   tmp.geojson.features[0].properties.lowestElevation = undefined
   tmp.geojson.features[0].properties.changeInElevation = undefined
   tmp.geojson.features[0].properties.startPosition = {
-    latitude: t.sequenced_coordinates[0].lat,
-    longitude: t.sequenced_coordinates[0].lon,
+    latitude: firstLat,
+    longitude: firstLon,
     accuracy: null,
   }
-  const len = t.sequenced_coordinates.length
   tmp.geojson.features[0].properties.endPosition = {
-    latitude: t.sequenced_coordinates[len - 1].lat,
-    longitude: t.sequenced_coordinates[len - 1].lon,
+    latitude: lastLat,
+    longitude: lastLon,
     accuracy: null,
   }
-  tmp.geojson.features[0].geometry.type = 'LineString'
-  // log('osm trail length:                         ', t.sequenced_coordinates.length)
-  tmp.geojson.features[0].geometry.coordinates = ramerDouglasPeucker(t.sequenced_coordinates
-    .map((c) => [c.lon, c.lat, null, null, null, null]), EPSILON)
-  // Clean 2-D copy of the line for the 2dsphere index used by findCachedTrailsGeoNear().
+  tmp.geojson.features[0].geometry.type = 'MultiLineString'
+  tmp.geojson.features[0].geometry.coordinates = segments
+  // Clean 2-D copy of the lines for the 2dsphere index used by findCachedTrailsGeoNear().
   // Stripped from the response body before being sent to the client.
-  tmp.geojson.features[0].properties.trailGeometry = buildTrailGeometry(
-    tmp.geojson.features[0].geometry.coordinates,
-  )
-  const calculatedDistance = calculateDistance(
-    tmp.geojson.features[0].geometry.coordinates,
-  )
-  // log('calculated distance', calculatedDistance)
-  tmp.geojson.features[0].properties.distance = calculatedDistance
+  tmp.geojson.features[0].properties.trailGeometry = buildTrailGeometry(segments)
+  // Sum of each segment's length; gaps between segments are not part of the trail.
+  tmp.geojson.features[0].properties.distance = segments
+    .reduce((total, segment) => total + calculateDistance(segment), 0)
   try {
-    const location = {
-      latitude: t.sequenced_coordinates[0].lat,
-      longitude: t.sequenced_coordinates[0].lon,
-    }
+    const location = { latitude: firstLat, longitude: firstLon }
     log('calling mapkitReverseGeocode(coordinate)', location)
     const geocode = await mapkitReverseGeocode(location, token)
     log(`geocode: ${geocode}`)
@@ -381,7 +398,14 @@ router.get(
         let osmTrails = []
         if (osmRows.length > 0) {
           const token = await createAccessToken('server_api')
-          osmTrails = (await Promise.all(osmRows.map((t) => convertOsmToGeojson(t, token))))
+          const trailVersion = await App.collectionVersion(
+            ctx.state.mongodb.client.db().collection('app'),
+            ctx.app.site,
+            'trail',
+          )
+          osmTrails = (await Promise.all(
+            osmRows.map((t) => convertOsmToGeojson(t, token, trailVersion)),
+          ))
             .filter(Boolean)
           // 3. Cache the newly discovered trails, skipping any already saved.
           try {

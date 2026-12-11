@@ -13,6 +13,7 @@ import { App } from '../models/app.js'
 // import { Users } from '../models/users.js'
 // import { models as calorieModels } from '@mattduffy/calories'
 import { _log, _error } from '../utils/logging.js'
+import { toMultiLineString } from '../../public/j/geometry.js'
 import { redis } from '../daos/impl/redis/redis-client.js'
 import {
   addIpToSession,
@@ -360,6 +361,10 @@ router.post('saveWalk', '/save', addIpToSession, processFormData, async (ctx) =>
   ctx.type = 'application/json; charset=utf-8'
   if (doTokensMatch(ctx)) {
     const walk = JSON.parse(ctx.request.body.walk[0])
+    // Clients running a cached pre-0.4 State.js still send LineStrings.
+    if (walk?.features?.[0]?.geometry) {
+      walk.features[0].geometry = toMultiLineString(walk.features[0].geometry)
+    }
     if (!ctx.state?.isAuthenticated) {
       // const msg = 'User is not authenticated, not able to save walk.'
       // error(msg)
