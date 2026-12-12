@@ -329,23 +329,36 @@ function findTrailsQueryV1({
           p.relation_tags,
           ROUND(p.distance_meters::numeric, 2)::float8 AS distance_meters,
           p.total_count,
-          -- Replaces node IDs with a sequential JSONB array of {lon, lat} coordinate objects
+          -- Member ways, in relation member order, each with its own ordered [lon, lat]
+          -- coordinates and end node ids.  Ways are chained into segments (reversing
+          -- ways as needed) by chainMemberWays() in src/utils/trailGeometry.js.
           (
               SELECT jsonb_agg(
                   jsonb_build_object(
-                      'lon', n.lon::double precision / 10000000.0,
-                      'lat', n.lat::double precision / 10000000.0
+                      'way_id', w.id,
+                      'role', m.elem->>'role',
+                      'first_node', w.nodes[1],
+                      'last_node', w.nodes[array_length(w.nodes, 1)],
+                      'coords', (
+                          SELECT jsonb_agg(
+                              jsonb_build_array(
+                                  n.lon::double precision / 10000000.0,
+                                  n.lat::double precision / 10000000.0
+                              )
+                              ORDER BY n_idx.node_idx
+                          )
+                          FROM unnest(w.nodes) WITH ORDINALITY AS n_idx(node_id, node_idx)
+                          JOIN planet_osm_nodes n ON n.id = n_idx.node_id
+                      )
                   )
-                  ORDER BY m.ord, node_idx
+                  ORDER BY m.ord
               )
               FROM planet_osm_rels r2
               CROSS JOIN LATERAL jsonb_array_elements(r2.members)
                 WITH ORDINALITY AS m(elem, ord)
-              JOIN planet_osm_ways w ON w.id = (elem->>'ref')::bigint
-              CROSS JOIN LATERAL unnest(w.nodes) WITH ORDINALITY AS n_idx(node_id, node_idx)
-              JOIN planet_osm_nodes n ON n.id = node_id
-              WHERE r2.id = p.relation_id AND elem->>'type' = 'W'
-          ) AS sequenced_coordinates
+              JOIN planet_osm_ways w ON w.id = (m.elem->>'ref')::bigint
+              WHERE r2.id = p.relation_id AND m.elem->>'type' = 'W'
+          ) AS member_ways
       FROM
           paginated p
       ORDER BY
