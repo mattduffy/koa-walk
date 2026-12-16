@@ -131,6 +131,12 @@
     <div id="list" data-tab="list">
       <div id="list-div">
         <h4>Saved Walks</h4>
+        <ul id="saved-walk-types" style="display: flex; list-style: none; align-items: center; justify-content: space-evenly; width: max-content; min-width: 100%; margin: 0px; padding: 0.5em 0em 0em;">
+          <li data-saved="device" id="device" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: aliceblue; border: 1px solid black; cursor: pointer;">On Device</li>
+          <li data-saved="cloud" id="cloud" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">In Cloud</li>
+          <li data-saved="discovered" id="discovered" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">Discovered</li>
+          <li data-saved="shared" id="shared" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">Shared</li>
+        </ul>
         <div id="remote">
           <h5>Saved In The Cloud</h5>
         </div>
