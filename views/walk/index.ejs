@@ -132,16 +132,22 @@
       <div id="list-div">
         <h4>Saved Walks</h4>
         <ul id="saved-walk-types" style="display: flex; list-style: none; align-items: center; justify-content: space-evenly; width: max-content; min-width: 100%; margin: 0px; padding: 0.5em 0em 0em;">
-          <li data-saved="device" id="device" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: aliceblue; border: 1px solid black; cursor: pointer;">On Device</li>
-          <li data-saved="cloud" id="cloud" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">In Cloud</li>
+          <li data-saved="local" id="local" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: aliceblue; border: 1px solid black; cursor: pointer;">On Device</li>
+          <li data-saved="remote" id="remote" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">In Cloud</li>
           <li data-saved="discovered" id="discovered" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">Discovered</li>
           <li data-saved="shared" id="shared" style="flex-shrink: 0; display: inline-block; padding: 0em 0.8em; border-radius: 0.5em; background-color: ghostwhite; border: 1px solid ghostwhite; cursor: pointer;">Shared</li>
         </ul>
-        <div id="remote">
+        <div id="remote-tab">
           <h5>Saved In The Cloud</h5>
         </div>
-        <div id="local">
+        <div id="local-tab">
           <h5>Saved On This Device</h5>
+        </div>
+        <div id="discovered-tab">
+          <h5>Newly Discovered Trails</h5>
+        </div>
+        <div id="shared-tab">
+          <h5>Your Shared Routes</h5>
         </div>
       </div>
       <div id="walk-div">
@@ -1889,6 +1895,7 @@
       })
       return false
     }
+    // set the locally saved walks list to visible by default
     function success(e) {
       log('login success')
       log(e)
@@ -2008,11 +2015,37 @@
     badge.style.left = `${listTabIconRect.x + 42}px`
     badge.innerText = (t < 10) ? ` ${t} ` : `${t}`
   }
+  const tabs = document.querySelectorAll('li[data-saved]')
+  tabs.forEach((tab, i) => {
+    const t = `div#${tab.dataset.saved}-tab`
+    // console.log('t', t)
+    document.querySelector(t).style.display = 'none'
+    tab.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const clickedTab = e.target
+      // console.log(clickedTab.dataset)
+      if (clickedTab.style.backgroundColor !== 'aliceblue') {
+        clickedTab.style.backgroundColor = 'aliceblue'
+        clickedTab.style.border = '1px solid black'
+        const divId = `div#${clickedTab.dataset.saved}-tab`
+        document.querySelector(divId).style.display = 'block'
+      }
+      tabs.forEach((t) => {
+        if (t.dataset.saved !== clickedTab.dataset.saved) {
+          const tabDiv = `div#${t.dataset.saved}-tab`
+          t.style.backgroundColor = 'ghostwhite'
+          t.style.border = '1px solid ghostwhite'
+          document.querySelector(tabDiv).style.display = 'none'
+        }
+      })
+    })
+  })
   window.getList = async function() {
     const DIV = document.querySelector('div#list')
     const LISTDIV = DIV.querySelector('div#list-div')
-    const REMOTEDIV = LISTDIV.querySelector('div#remote')
-    const LOCALDIV = LISTDIV.querySelector('div#local')
+    const REMOTEDIV = LISTDIV.querySelector('div#remote-tab')
+    const LOCALDIV = LISTDIV.querySelector('div#local-tab')
     const credentials = {}
     credentials.url = `${origin}/getList`
     credentials.csrfTokenHidden = window.csrfToken
@@ -2142,6 +2175,8 @@
           localWalks.replaceChildren(...replaceLis)
         } 
       }
+      // set the locally saved walks list to visible by default
+      LOCALDIV.style.display = 'block'
       log(`total number of walks: ${total}`)
       if (total > 0) {
         window.showCountBadge(
@@ -2159,7 +2194,7 @@
         s.addEventListener('click', exportWalkAs)
       })
     }
-    
+   
     window.getList.renderLists = renderLists
     function finish(e) {
       log('getList.finish', e)
