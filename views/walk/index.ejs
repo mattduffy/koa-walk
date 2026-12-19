@@ -310,6 +310,8 @@
             Calorie Burn Prediction: <span id="trailCaloriePrediction" style="float: right;"></span>
           </li>
         </ul>
+        <br>
+        <button id="saveThisTrail" data-id="" style="">Save this trail for later</button>
       </div>
     </div>
     <div id="app" data-tab="app">
@@ -1476,6 +1478,19 @@
         (trail.geojson.features[0].properties.distance ?? 1000000),
         DISPLAY_UNITS
       )}` 
+      const saveButton = divTrail.querySelector('button#saveThisTrail')
+      console.log('saveButton', saveButton)
+      if (saveButton) {
+        saveButton.dataset.id = trail.geojson._id
+        saveButton.dataset.name = trail.geojson.features[0].properties.name
+        saveButton.dataset.geocode = trail.geojson.features[0].properties.geocode
+        saveButton.dataset.distance = trail.geojson.features[0].properties.distance
+        // saveButton.removeEventListener('click')
+        saveButton.addEventListener('click', async (e) => {
+          console.log(e.target.dataset)
+        })
+      }
+      
       divList.style.display = 'none'
       divTrail.style.display = 'block'
       window.walking.active = false
