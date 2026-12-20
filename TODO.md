@@ -1,17 +1,27 @@
 ## Pre-calculate calories for found hiking trails
-- [ ] correlate trail waypoints track from OSM overpass search with DEM for lat/long/elevation data
-- [ ] pre-calculate calories (with default person params if necessary) for correlated trail dataset
+- [ ] correlate trail waypoints track from OSM search with DEM for lat/long/elevation data
+- [ ] pre-calculate calories for correlated trail dataset
+- [ ] difficulty maxtrix of person size (sml, med, lrg) x hiking speed (slow, med, fast)
 
 ## DEM private webservice using .hgt tiles
 - [ ] get local copy of .hgt tiles for coterminus US
 - [ ] create python program that gets elevation data from .hgt tiles by lat/lon
-- [ ] set up python (bottle? or flask?) http server that accepts GET requests with lat/lon, returns elevation in meters
+- [ ] set up python (bottle? or flask?) micro-service that accepts GET requests with lat/lon, returns elevation in meters
+
+## Community-building Features
+- [ ] allow users to share the route of their completed hikes
+- [ ] create a metadata dictionary of trail POIs (like drinking fountains, bathrooms, photos, etc)
+- [ ] trail POIs should populate on the trail in the map view
+- [ ] anyone can contribute new POIs to shared trails
+- [ ] when a saved trail is shared, any POIs originally created get made public
+- [ ] while hiking, tap a button in map view to trigger menu of POI types to select
 
 ## OpenStreet Map search for nearby trails
-- [ ] look into setting up local deployment of OSM, for reasons...
-- [ ] add new button/tab to nav bar to display trail search card
-- [ ] use OSM overpass api to query for nearby hiking trails
+- [x] look into setting up local deployment of OSM, for reasons...
+- [x] add new button/tab to nav bar to display trail search card
+- [ ] ~~use OSM overpass api to query for nearby hiking trails~~
 - [ ] search parameters: distance from user, trail difficulty, etc
+- [ ] allow user to save a discovered trail to their personal list of trails-to-hike
 
 ## Enriched after-hike report
 - [ ] add distance half-way time split
@@ -26,7 +36,7 @@
 
 ## Improve app loading times
 - [x] make icon file sizes much smaller
-- [ ] ~maybe convert png icons to svg format~
+- [ ] ~~maybe convert png icons to svg format~~
 - [x] maybe base64 encode icons, embed directly in walk.css reducing total # of http requests
 - [x] nginx compression ???
 - [ ] nginx proxy cache ???
